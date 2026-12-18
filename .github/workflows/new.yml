@@ -19,7 +19,7 @@ jobs:
       DEVICE_NAME: tornado
       MAKEFILE_NAME: aera_tornado-bp2a-eng
       BUILD_TARGET: vendorboot
-      TZ: Asia/Kolkata
+      TZ: Asia/Singapore
 
     steps:
 
