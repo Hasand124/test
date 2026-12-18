@@ -1,187 +1,295 @@
-name: Recovery Builder - TWRP
+name: Recovery Build
 
 on:
   workflow_dispatch:
     inputs:
-      MANIFEST_BRANCH:
-        description: 'TWRP Minimal-Manifest Branch'
-        required: false
-        default: 'twrp-16.0'
+      notification_mode:
+        description: "Select Telegram notification mode"
+        required: true
         type: choice
+        default: quiet
         options:
-        - twrp-16.0
-      DEVICE_TREE:
-        description: 'Custom Recovery Tree' # Your already made Device Tree for TWRP
-        required: true
-        default: 'https://github.com/A34-PeaceZone/android_device_samsung_a34x'
-      DEVICE_TREE_BRANCH:
-        description: 'Custom Recovery Tree Branch' # Your Device Tree Branch, make sure it's right.
-        required: true
-        default: 'android-16'
-      DEVICE_PATH:
-        description: 'Specify your Device Path' # As is, just like your DEVICE_PATH in your BoardConfig.mk
-        required: true
-        default: 'device/samsung/a34x'
-      DEVICE_NAME:
-        description: 'Specify your Device Codename' # As is, just like your PRODUCT_DEVICE in your device tree.
-        required: true
-        default: 'a34x'
-      BUILD_TARGET:
-        description: 'Specify your Build Target' # Pick among boot, recovery and vendor_boot
-        required: true
-        default: 'recovery'
-        type: choice
-        options:
-        - boot
-        - recovery
-        - vendorboot
+          - quiet
+          - loud
 
 jobs:
   build:
-    name: Build TWRP by ${{ github.actor }}
-    runs-on: ubuntu-latest
     if: github.event.repository.owner.id == github.event.sender.id
-    env:
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
-    steps:
-    - name: Check Out
-      uses: actions/checkout@v4
-      
-    - name: Display Inputs
-      run: |
-        echo "Displaying variables/inputs."
-        echo "Manifest Branch: ${{ inputs.MANIFEST_BRANCH }}"
-        echo "Device Tree: ${{ inputs.DEVICE_TREE }}"
-        echo "Device Branch: ${{ inputs.DEVICE_TREE_BRANCH }}"
-        echo "Device Path: ${{ inputs.DEVICE_PATH }}"
-        echo "Device Name: ${{ inputs.DEVICE_NAME }}"
-        echo "Build Target: ${{ inputs.BUILD_TARGET }}image"
 
+    env:
+      SYNC_URL: https://github.com/AERA-Recovery/android_manifest.git
+      MANIFEST_BRANCH: "aera-16.0"
+      DEVICE_TREE_URL: https://github.com/heppysingh/android_device_xiaomi_tornado-AERA
+      DEVICE_TREE_BRANCH: ${{ github.ref_name }}
+      DEVICE_PATH: device/xiaomi/tornado
+      DEVICE_NAME: tornado
+      MAKEFILE_NAME: aera_tornado-bp2a-eng
+      BUILD_TARGET: vendorboot
+      TELEGRAM_CHAT_ID: ${{ inputs.notification_mode == 'quiet' && '-1003969681826' || '-1003969681826' }}
+      TZ: Asia/Kolkata
+
+    steps:
+
+    # Cleanup The Actions Workspace Using Custom Composite Run Actions
     - name: Cleanup
       uses: rokibhasansagar/slimhub_actions@main
-      
+
+    - name: Create Telegram sender script
+      run: |
+        cat <<'EOF' > /tmp/send_msg.sh
+        #!/bin/bash
+        MSG="$(printf "$1")"
+        curl -s --fail \
+          -X POST "https://api.telegram.org/bot${{ secrets.TELEGRAM_BOT_TOKEN }}/sendMessage" \
+          -d chat_id="${{ env.TELEGRAM_CHAT_ID }}" \
+          -d text="$MSG" \
+          -d parse_mode="Markdown" \
+          -d disable_web_page_preview=true \
+        > /dev/null 2>&1 || true
+        EOF
+        chmod +x /tmp/send_msg.sh
+
     - name: Set Swap Space
       uses: pierotofy/set-swap-space@master
       with:
-        swap-size-gb: 24
-        
+        swap-size-gb: 10
 
-    - name: Prepare the environment
-      run:  curl -LSs https://raw.githubusercontent.com/akhilnarang/scripts/refs/heads/master/setup/android_build_env.sh | bash -
+    - name: Enable zram
+      run: |
+        sudo modprobe zram
+        ZRAM_DEV=$(sudo zramctl --find --size 12G --algorithm zstd)
+        sudo mkswap "$ZRAM_DEV"
+        sudo swapon -p 100 "$ZRAM_DEV"
+        swapon --show
+
+    - name: Initialize workspace
+      run: |
+        /tmp/send_msg.sh "🚀 *Starting AERA build* for \`${{ env.DEVICE_NAME }}\` (\`${{ env.DEVICE_TREE_BRANCH }}\`)\n🔗 [View Workflow Run](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})"
+        mkdir workspace
+        cd workspace
+        echo "workspace-folder=$(pwd)" >> $GITHUB_OUTPUT
+      id: pwd
+
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+
+        sudo apt-get install -y \
+          git aria2 ccache python3 python-is-python3 bc bison build-essential \
+          curl flex g++-multilib gcc-multilib gnupg gperf imagemagick \
+          lib32ncurses-dev lib32readline-dev lib32z1-dev liblz4-tool \
+          libncurses-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils \
+          lzop pngcrush rsync schedtool squashfs-tools xsltproc zip \
+          zlib1g-dev unzip openssh-server tmux
+
+        sudo curl --create-dirs -L \
+          -o /usr/local/bin/repo \
+          https://storage.googleapis.com/git-repo-downloads/repo
+
+        sudo chmod a+rx /usr/local/bin/repo
+
+        repo --version
 
     - name: Install OpenJDK
-      uses: actions/setup-java@v5
+      uses: actions/setup-java@v6
       with:
         distribution: 'zulu'
         java-version: '11'
 
-    - name: Install Git-Repo
-      run: |
-        mkdir ~/bin
-        curl https://storage.googleapis.com/git-repo-downloads/repo > ~/bin/repo
-        chmod a+x ~/bin/repo
-        sudo ln -sf ~/bin/repo /usr/bin/repo
 
-    - name: Check Manifest Branch
-      uses: haya14busa/action-cond@v1
-      id: manifest
-      with:
-        cond: ${{ inputs.MANIFEST_BRANCH == 'twrp-16.0' }}
-        if_true: https://github.com/TWRP-Test/platform_manifest_twrp_aosp.git
+    - name: Sync AERA sources and minimal manifest
+      run: |
+        /tmp/send_msg.sh "🌐 Syncing AERA sources..."
+        mkdir ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }} && \
+          cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}
+        repo init --depth=1 -u ${{ env.SYNC_URL }} -b ${{ env.MANIFEST_BRANCH }}
+        repo sync -c --force-sync --no-clone-bundle --no-tags -j$(nproc)
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
-    - name: Initialize Repo
+    - name: Get latest bootable/recovery commit
+      id: recovery_commit
       run: |
-        mkdir android-recovery
-        cd android-recovery
-        git config --global user.name "${{ github.actor }}"
-        git config --global user.email "${{ github.actor_id }}+${{ github.actor }}@users.noreply.github.com"
-        repo init --depth=1 -u ${{ steps.manifest.outputs.value }} -b ${{ inputs.MANIFEST_BRANCH }}
-        
-    - name: Repo Sync
-      run: |
-        cd android-recovery
-        repo sync -j$(nproc --all) --force-sync
-      
-    - name: Clone Device Tree
-      run: |
-        cd android-recovery
-        git clone ${{ inputs.DEVICE_TREE }} -b ${{ inputs.DEVICE_TREE_BRANCH }} ./${{ inputs.DEVICE_PATH }}
-        cd ${{ inputs.DEVICE_PATH }}
-        echo "COMMIT_ID=$(git rev-parse HEAD)" >> $GITHUB_ENV
+        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/bootable/recovery
+        RECOVERY_COMMIT=$(git rev-parse --short=7 HEAD)
+        echo "RECOVERY_COMMIT=$RECOVERY_COMMIT" >> $GITHUB_OUTPUT
+        echo "Latest bootable/recovery commit: $RECOVERY_COMMIT"
+        /tmp/send_msg.sh "🔁 bootable/recovery: [${RECOVERY_COMMIT}](https://github.com/AERA-Recovery/android_bootable_recovery/tree/${RECOVERY_COMMIT})"
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
-    - name: Check Build Makefile
+    - name: Clone device tree
       run: |
-        cd android-recovery
-        if [ -f ${{ inputs.DEVICE_PATH }}/twrp_${{ inputs.DEVICE_NAME}}.mk ]; then
-            echo "DEVICE_MAKEFILE=twrp_${{ inputs.DEVICE_NAME }}" >> $GITHUB_ENV
-        elif [ -f ${{ inputs.DEVICE_PATH }}/omni_${{ inputs.DEVICE_NAME}}.mk ]; then
-            echo "DEVICE_MAKEFILE=omni_${{ inputs.DEVICE_NAME }}" >> $GITHUB_ENV
-        else
-            echo "No recovery makefile file found!"
-        fi
-      continue-on-error: true
+        /tmp/send_msg.sh "🌲 Cloning device tree for \`${{ env.DEVICE_NAME }}\`..."
+        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}
+        mkdir -p ${{ env.DEVICE_PATH }}
+        git clone --depth=1 ${{ env.DEVICE_TREE_URL }} -b ${{ env.DEVICE_TREE_BRANCH }} ./${{ env.DEVICE_PATH }}
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
-    - name: Building Image 
+    - name: Get latest device tree commit
+      id: devtree_commit
       run: |
-        cd android-recovery
+        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/${{ env.DEVICE_PATH }}
+        LATEST_COMMIT=$(git rev-parse --short=7 HEAD)
+        echo "LATEST_COMMIT=$LATEST_COMMIT" >> $GITHUB_OUTPUT
+        echo "Latest device tree commit: $LATEST_COMMIT"
+        /tmp/send_msg.sh "🌲 Device tree: [${LATEST_COMMIT}](${{ env.DEVICE_TREE_URL }}/tree/$LATEST_COMMIT)"
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+
+    - name: Show system resources
+      run: |
+        /tmp/send_msg.sh "📊 Checking runner resources..."
+        echo "CPU cores:"
+        nproc
+        echo
+        echo "Memory:"
+        free -h
+        echo
+        echo "Swap:"
+        swapon --show
+        echo
+        echo "Disk:"
+        df -h
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+
+    - name: Building recovery
+      run: |
+        /tmp/send_msg.sh "⚙️ Starting build for \`${{ env.DEVICE_NAME }}\`..."
+        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}
+
+        python3 - <<'PYEOF'
+        path = "build/soong/ui/build/soong.go"
+        with open(path, "r") as f:
+            src = f.read()
+        target = "\tinvocationEnv := make(map[string]string)\n"
+        inject = (
+            '\tinvocationEnv := make(map[string]string)\n'
+            '\tfor _, k := range []string{"GOMEMLIMIT", "GOGC"} {\n'
+            '\t\tif v := os.Getenv(k); v != "" {\n'
+            '\t\t\tinvocationEnv[k] = v\n'
+            '\t\t}\n'
+            '\t}\n'
+        )
+        if 'invocationEnv[k] = v' not in src:
+            assert target in src, "invocationEnv target not found in soong.go"
+            with open(path, "w") as f:
+                f.write(src.replace(target, inject, 1))
+            print("Patched build/soong/ui/build/soong.go to forward GOMEMLIMIT and GOGC")
+
+        gpu_path = "bootable/recovery/aeraui/core/gpu_renderer.cpp"
+        with open(gpu_path, "r") as f:
+            gpu_src = f.read()
+        gpu_target = (
+            '    GRDrmBufferInfo info{};\n'
+            '    info.dma_buf_fd = handle->data[0];\n'
+            '    info.width = static_cast<int>(actual.width);\n'
+            '    info.height = static_cast<int>(actual.height);\n'
+            '    info.pitch = static_cast<int>(actual.stride * 4U);\n'
+            '    info.drm_format = kDrmFormatAbgr8888;\n'
+            '    if (import_scanout(&info, &scanouts_[i]) != 0) {\n'
+            '      __android_log_print(ANDROID_LOG_WARN, kLogTag,\n'
+            '                          "DRM rejected native scanout %u (%ux%u stride %u)",\n'
+            '                          i, actual.width, actual.height, actual.stride);\n'
+            '      Shutdown();\n'
+            '      return false;\n'
+            '    }\n'
+        )
+        gpu_inject = (
+            '    GRDrmBufferInfo info{};\n'
+            '    info.width = static_cast<int>(actual.width);\n'
+            '    info.height = static_cast<int>(actual.height);\n'
+            '    info.pitch = static_cast<int>(actual.stride * 4U);\n'
+            '    info.drm_format = kDrmFormatAbgr8888;\n'
+            '    int import_rc = -1;\n'
+            '    for (int fd_index = 0; fd_index < handle->numFds; ++fd_index) {\n'
+            '      info.dma_buf_fd = handle->data[fd_index];\n'
+            '      import_rc = import_scanout(&info, &scanouts_[i]);\n'
+            '      if (import_rc == 0) break;\n'
+            '    }\n'
+            '    if (import_rc != 0) {\n'
+            '      __android_log_print(ANDROID_LOG_WARN, kLogTag,\n'
+            '                          "DRM rejected native scanout %u (%ux%u stride %u, fds %d, rc %d)",\n'
+            '                          i, actual.width, actual.height, actual.stride,\n'
+            '                          handle->numFds, import_rc);\n'
+            '      Shutdown();\n'
+            '      return false;\n'
+            '    }\n'
+        )
+        if 'fd_index < handle->numFds' not in gpu_src:
+            assert gpu_target in gpu_src, "import_scanout block not found in gpu_renderer.cpp"
+            with open(gpu_path, "w") as f:
+                f.write(gpu_src.replace(gpu_target, gpu_inject, 1))
+            print("Patched bootable/recovery/aeraui/core/gpu_renderer.cpp for multi-fd Gralloc4 dma-buf import")
+        PYEOF
+
+        set +e
         source build/envsetup.sh
         export ALLOW_MISSING_DEPENDENCIES=true
-        lunch ${{ env.DEVICE_MAKEFILE }}-bp2a-eng && make clean && make ${{ inputs.BUILD_TARGET }}image -j$(nproc --all)
-        echo "Done building your ${{ inputs.BUILD_TARGET }}.img"
-      
-    - name: Set Other Build Properties # Output will be use in Release
-      run: |
-        echo "BUILD_DATE=$(date +%Y%m%d)" >> $GITHUB_ENV
-        echo "VENDOR=$(echo "${{ inputs.DEVICE_PATH }}" | cut -d'/' -f2)" >> $GITHUB_ENV
+        export _JAVA_OPTIONS="-Xmx4g"
+        export GOMEMLIMIT="12GiB"
+        export GOGC="40"
+        set -e
 
-    - name: Compressing TWRP Build (if Samsung)...
-      if: env.VENDOR == 'samsung'
-      run: |
-        cd android-recovery/out/target/product/${{ inputs.DEVICE_NAME }}
-        if [ "${{ inputs.BUILD_TARGET }}" = "boot" ] || [ "${{ inputs.BUILD_TARGET }}" = "recovery" ]; then
-          echo "Compressing ${{ inputs.BUILD_TARGET }}.img"
-          tar -cvf ${{ inputs.BUILD_TARGET }}.tar ${{ inputs.BUILD_TARGET }}.img
-        elif [ "${{ inputs.BUILD_TARGET }}" = "vendorboot" ]; then
-          echo "Compressing vendor_boot.img"
-          tar -cvf vendor_boot.tar vendor_boot.img
-        else
-          echo "Unknown build target. Skipping tar..."
+        lunch ${{ env.MAKEFILE_NAME }}
+
+        JOBS=$(( $(nproc --all) > 2 ? $(nproc --all) - 1 : 1 ))
+        echo "Building with -j${JOBS}"
+
+        set +e
+        mka adbd ${{ env.BUILD_TARGET }}image -j"$JOBS"
+        BUILD_STATUS=$?
+        set -e
+
+        if [ "$BUILD_STATUS" -ne 0 ]; then
+          echo "Build exited with code $BUILD_STATUS"
+          echo "Recent OOM/kernel kill messages (if any):"
+          sudo dmesg -T | grep -iE 'oom|killed process|out of memory' | tail -n 20 || true
+          /tmp/send_msg.sh "❌ Build failed (exit code \`${BUILD_STATUS}\`) for \`${{ env.DEVICE_NAME }}\` (\`${{ env.DEVICE_TREE_BRANCH }}\`)\n🔗 [View Workflow Run](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})"
+          exit "$BUILD_STATUS"
         fi
-      
-    - name: Upload to Release (boot and becovery)
-      if: inputs.BUILD_TARGET == 'boot' || inputs.BUILD_TARGET == 'recovery'
-      uses: softprops/action-gh-release@v2
-      with:
-        files: |
-          android-recovery/out/target/product/${{ inputs.DEVICE_NAME }}/${{ inputs.BUILD_TARGET }}.*
-        name: Unofficial TWRP for ${{ inputs.DEVICE_NAME }} // ${{ env.BUILD_DATE }}
-        tag_name: ${{ github.run_id }}
-        body: |
-          Build: ${{ inputs.MANIFEST_BRANCH }}
-          Device: [Device Tree/Branch](${{ inputs.DEVICE_TREE }}/tree/${{ inputs.DEVICE_TREE_BRANCH }})
-          Commit: Most recent [commit](${{ inputs.DEVICE_TREE }}/commit/${{ env.COMMIT_ID }}) during building.
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
-    - name: Upload to Release (if vendor_boot)
-      if: inputs.BUILD_TARGET == 'vendorboot'
-      uses: softprops/action-gh-release@v2
-      with:
-        files: |
-          android-recovery/out/target/product/${{ inputs.DEVICE_NAME }}/vendor_boot.*
-        name: Unofficial TWRP for ${{ inputs.DEVICE_NAME }} // ${{ env.BUILD_DATE }}
-        tag_name: ${{ github.run_id }}
-        body: |
-          Build: ${{ inputs.MANIFEST_BRANCH }}
-          Device: [Device Tree/Branch](${{ inputs.DEVICE_TREE }}/tree/${{ inputs.DEVICE_TREE_BRANCH }})
-          Commit: Most recent [commit](${{ inputs.DEVICE_TREE }}/commit/${{ env.COMMIT_ID }}) during building.
-
-    - name: Run LDCheck
+    - name: Show system resources post-build
+      if: always()
       run: |
-        cd tools
-        mv -n libneeds ${GITHUB_WORKSPACE}/android-recovery/out/target/product/${{ inputs.DEVICE_NAME }}/recovery/root/
-        mv -n ldcheck ${GITHUB_WORKSPACE}/android-recovery/out/target/product/${{ inputs.DEVICE_NAME }}/recovery/root/
-        cd ../android-recovery/out/target/product/${{ inputs.DEVICE_NAME }}/recovery/root
-        python3 ldcheck/ldcheck -p $OUT/recovery/root/system/lib64:$OUT/recovery/root/system/lib64/hw:$OUT/recovery/root/vendor/lib64:$OUT/recovery/root/vendor/lib64/hw -d $OUT/recovery/root/vendor/bin/*; python3 ldcheck/ldcheck -p $OUT/recovery/root/system/lib64:$OUT/recovery/root/system/lib64/hw:$OUT/recovery/root/vendor/lib64:$OUT/recovery/root/vendor/lib64/hw -d $OUT/recovery/root/vendor/bin/hw/*; python3 ldcheck/ldcheck -p $OUT/recovery/root/system/lib64:$OUT/recovery/root/system/lib64/hw:$OUT/recovery/root/vendor/lib64:$OUT/recovery/root/vendor/lib64/hw -d $OUT/recovery/root/vendor/lib64/*; python3 ldcheck/ldcheck -p $OUT/recovery/root/system/lib64:$OUT/recovery/root/system/lib64/hw:$OUT/recovery/root/vendor/lib64:$OUT/recovery/root/vendor/lib64/hw -d $OUT/recovery/root/system//bin/*
-        echo "Done checking missing dependencies. Review, and reconfigure your tree."
-      continue-on-error: true
+        /tmp/send_msg.sh "📊 Checking runner resources after build..."
+        echo "CPU cores:"
+        nproc
+        echo
+        echo "Memory:"
+        free -h
+        echo
+        echo "Swap:"
+        swapon --show
+        echo
+        echo "Disk:"
+        df -h
+
+    - name: Upload to Release
+      uses: softprops/action-gh-release@v3
+      with:
+        files: |
+          ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/out/target/product/${{ env.DEVICE_NAME }}/AERA-R*.img
+          ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/out/target/product/${{ env.DEVICE_NAME }}/AERA-R*.zip
+          ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/out/target/product/${{ env.DEVICE_NAME }}/vendor_boot.img
+        fail_on_unmatched_files: true
+        name: ${{ env.DEVICE_NAME }}-${{ env.DEVICE_TREE_BRANCH }}-${{ steps.devtree_commit.outputs.LATEST_COMMIT }}
+        tag_name: ${{ github.run_id }}
+        body: |
+          Manifest: ${{ env.MANIFEST_BRANCH }}
+          Device: ${{ env.DEVICE_NAME }}
+          Target: ${{ env.BUILD_TARGET }}
+          Device tree branch: ${{ env.DEVICE_TREE_BRANCH }}
+          Device tree commit: [${{ steps.devtree_commit.outputs.LATEST_COMMIT }}](${{ env.DEVICE_TREE_URL }}/tree/${{ steps.devtree_commit.outputs.LATEST_COMMIT }})
+          bootable/recovery commit: [${{ steps.recovery_commit.outputs.RECOVERY_COMMIT }}](https://github.com/AERA-Recovery/android_bootable_recovery/tree/${{ steps.recovery_commit.outputs.RECOVERY_COMMIT }})
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Notify Release
+      if: success()
+      run: |
+        RELEASE_URL="https://github.com/${{ github.repository }}/releases/tag/${{ github.run_id }}"
+        DEVICE_TREE_BROWSE_URL="${{ env.DEVICE_TREE_URL }}/tree/${{ steps.devtree_commit.outputs.LATEST_COMMIT }}"
+        RECOVERY_BROWSE_URL="https://github.com/AERA-Recovery/android_bootable_recovery/tree/${{ steps.recovery_commit.outputs.RECOVERY_COMMIT }}"
+        /tmp/send_msg.sh "📦 *Build complete!*\n🔗 [Download]($RELEASE_URL)\n🌲 Device tree branch: \`${{ env.DEVICE_TREE_BRANCH }}\`\n🌲 Device tree commit: [${{ steps.devtree_commit.outputs.LATEST_COMMIT }}]($DEVICE_TREE_BROWSE_URL)\n🔁 bootable/recovery commit: [${{ steps.recovery_commit.outputs.RECOVERY_COMMIT }}]($RECOVERY_BROWSE_URL)"
