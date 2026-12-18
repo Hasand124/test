@@ -1,0 +1,254 @@
+name: Recovery Build new
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    if: github.event.repository.owner.id == github.event.sender.id
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    env:
+      SYNC_URL: https://github.com/AERA-Recovery/android_manifest.git
+      MANIFEST_BRANCH: "aera-16.0"
+      DEVICE_TREE_URL: https://github.com/heppysingh/android_device_xiaomi_tornado-AERA
+      DEVICE_TREE_BRANCH: ${{ github.ref_name }}
+      DEVICE_PATH: device/xiaomi/tornado
+      DEVICE_NAME: tornado
+      MAKEFILE_NAME: aera_tornado-bp2a-eng
+      BUILD_TARGET: vendorboot
+      TZ: Asia/Kolkata
+
+    steps:
+
+    - name: Cleanup
+      uses: rokibhasansagar/slimhub_actions@main
+
+    - name: Set Swap Space
+      uses: pierotofy/set-swap-space@master
+      with:
+        swap-size-gb: 10
+
+    - name: Enable zram
+      run: |
+        sudo modprobe zram
+        ZRAM_DEV=$(sudo zramctl --find --size 12G --algorithm zstd)
+        sudo mkswap "$ZRAM_DEV"
+        sudo swapon -p 100 "$ZRAM_DEV"
+        swapon --show
+
+    - name: Initialize workspace
+      run: |
+        mkdir workspace
+        cd workspace
+        echo "workspace-folder=$(pwd)" >> $GITHUB_OUTPUT
+      id: pwd
+
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+
+        sudo apt-get install -y \
+          git aria2 ccache python3 python-is-python3 bc bison build-essential \
+          curl flex g++-multilib gcc-multilib gnupg gperf imagemagick \
+          lib32ncurses-dev lib32readline-dev lib32z1-dev liblz4-tool \
+          libncurses-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils \
+          lzop pngcrush rsync schedtool squashfs-tools xsltproc zip \
+          zlib1g-dev unzip openssh-server tmux
+
+        sudo curl --create-dirs -L \
+          -o /usr/local/bin/repo \
+          https://storage.googleapis.com/git-repo-downloads/repo
+
+        sudo chmod a+rx /usr/local/bin/repo
+
+        repo --version
+
+    - name: Install OpenJDK
+      uses: actions/setup-java@v6
+      with:
+        distribution: 'zulu'
+        java-version: '11'
+
+    - name: Sync AERA sources and minimal manifest
+      run: |
+        mkdir ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }} && \
+          cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}
+        repo init --depth=1 -u ${{ env.SYNC_URL }} -b ${{ env.MANIFEST_BRANCH }}
+        repo sync -c --force-sync --no-clone-bundle --no-tags -j$(nproc)
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+
+    - name: Get latest bootable/recovery commit
+      id: recovery_commit
+      run: |
+        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/bootable/recovery
+        RECOVERY_COMMIT=$(git rev-parse --short=7 HEAD)
+        echo "RECOVERY_COMMIT=$RECOVERY_COMMIT" >> $GITHUB_OUTPUT
+        echo "Latest bootable/recovery commit: $RECOVERY_COMMIT"
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+
+    - name: Clone device tree
+      run: |
+        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}
+        mkdir -p ${{ env.DEVICE_PATH }}
+        git clone --depth=1 ${{ env.DEVICE_TREE_URL }} -b ${{ env.DEVICE_TREE_BRANCH }} ./${{ env.DEVICE_PATH }}
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+
+    - name: Get latest device tree commit
+      id: devtree_commit
+      run: |
+        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/${{ env.DEVICE_PATH }}
+        LATEST_COMMIT=$(git rev-parse --short=7 HEAD)
+        echo "LATEST_COMMIT=$LATEST_COMMIT" >> $GITHUB_OUTPUT
+        echo "Latest device tree commit: $LATEST_COMMIT"
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+
+    - name: Show system resources
+      run: |
+        echo "CPU cores:"
+        nproc
+        echo
+        echo "Memory:"
+        free -h
+        echo
+        echo "Swap:"
+        swapon --show
+        echo
+        echo "Disk:"
+        df -h
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+
+    - name: Building recovery
+      run: |
+        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}
+
+        python3 - <<'PYEOF'
+        path = "build/soong/ui/build/soong.go"
+        with open(path, "r") as f:
+            src = f.read()
+        target = "\tinvocationEnv := make(map[string]string)\n"
+        inject = (
+            '\tinvocationEnv := make(map[string]string)\n'
+            '\tfor _, k := range []string{"GOMEMLIMIT", "GOGC"} {\n'
+            '\t\tif v := os.Getenv(k); v != "" {\n'
+            '\t\t\tinvocationEnv[k] = v\n'
+            '\t\t}\n'
+            '\t}\n'
+        )
+        if 'invocationEnv[k] = v' not in src:
+            assert target in src, "invocationEnv target not found in soong.go"
+            with open(path, "w") as f:
+                f.write(src.replace(target, inject, 1))
+            print("Patched build/soong/ui/build/soong.go")
+
+        gpu_path = "bootable/recovery/aeraui/core/gpu_renderer.cpp"
+        with open(gpu_path, "r") as f:
+            gpu_src = f.read()
+
+        gpu_target = (
+            '    GRDrmBufferInfo info{};\n'
+            '    info.dma_buf_fd = handle->data[0];\n'
+            '    info.width = static_cast<int>(actual.width);\n'
+            '    info.height = static_cast<int>(actual.height);\n'
+            '    info.pitch = static_cast<int>(actual.stride * 4U);\n'
+            '    info.drm_format = kDrmFormatAbgr8888;\n'
+            '    if (import_scanout(&info, &scanouts_[i]) != 0) {\n'
+            '      __android_log_print(ANDROID_LOG_WARN, kLogTag,\n'
+            '                          "DRM rejected native scanout %u (%ux%u stride %u)",\n'
+            '                          i, actual.width, actual.height, actual.stride);\n'
+            '      Shutdown();\n'
+            '      return false;\n'
+            '    }\n'
+        )
+
+        gpu_inject = (
+            '    GRDrmBufferInfo info{};\n'
+            '    info.width = static_cast<int>(actual.width);\n'
+            '    info.height = static_cast<int>(actual.height);\n'
+            '    info.pitch = static_cast<int>(actual.stride * 4U);\n'
+            '    info.drm_format = kDrmFormatAbgr8888;\n'
+            '    int import_rc = -1;\n'
+            '    for (int fd_index = 0; fd_index < handle->numFds; ++fd_index) {\n'
+            '      info.dma_buf_fd = handle->data[fd_index];\n'
+            '      import_rc = import_scanout(&info, &scanouts_[i]);\n'
+            '      if (import_rc == 0) break;\n'
+            '    }\n'
+            '    if (import_rc != 0) {\n'
+            '      __android_log_print(ANDROID_LOG_WARN, kLogTag,\n'
+            '                          "DRM rejected native scanout %u (%ux%u stride %u, fds %d, rc %d)",\n'
+            '                          i, actual.width, actual.height, actual.stride,\n'
+            '                          handle->numFds, import_rc);\n'
+            '      Shutdown();\n'
+            '      return false;\n'
+            '    }\n'
+        )
+
+        if 'fd_index < handle->numFds' not in gpu_src:
+            assert gpu_target in gpu_src, "import_scanout block not found in gpu_renderer.cpp"
+            with open(gpu_path, "w") as f:
+                f.write(gpu_src.replace(gpu_target, gpu_inject, 1))
+            print("Patched gpu_renderer.cpp for multi-fd Gralloc4 dma-buf import")
+        PYEOF
+
+        set +e
+        source build/envsetup.sh
+        export ALLOW_MISSING_DEPENDENCIES=true
+        export _JAVA_OPTIONS="-Xmx4g"
+        export GOMEMLIMIT="12GiB"
+        export GOGC="40"
+        set -e
+
+        lunch ${{ env.MAKEFILE_NAME }}
+
+        JOBS=$(( $(nproc --all) > 2 ? $(nproc --all) - 1 : 1 ))
+        echo "Building with -j${JOBS}"
+
+        set +e
+        mka adbd ${{ env.BUILD_TARGET }}image -j"$JOBS"
+        BUILD_STATUS=$?
+        set -e
+
+        if [ "$BUILD_STATUS" -ne 0 ]; then
+          echo "Build exited with code $BUILD_STATUS"
+          echo "Recent OOM/kernel kill messages (if any):"
+          sudo dmesg -T | grep -iE 'oom|killed process|out of memory' | tail -n 20 || true
+          exit "$BUILD_STATUS"
+        fi
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+
+    - name: Show system resources post-build
+      if: always()
+      run: |
+        echo "CPU cores:"
+        nproc
+        echo
+        echo "Memory:"
+        free -h
+        echo
+        echo "Swap:"
+        swapon --show
+        echo
+        echo "Disk:"
+        df -h
+
+    - name: Upload to Release
+      uses: softprops/action-gh-release@v3
+      with:
+        files: |
+          ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/out/target/product/${{ env.DEVICE_NAME }}/AERA-R*.img
+          ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/out/target/product/${{ env.DEVICE_NAME }}/AERA-R*.zip
+          ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/out/target/product/${{ env.DEVICE_NAME }}/vendor_boot.img
+        fail_on_unmatched_files: true
+        name: ${{ env.DEVICE_NAME }}-${{ env.DEVICE_TREE_BRANCH }}-${{ steps.devtree_commit.outputs.LATEST_COMMIT }}
+        tag_name: ${{ github.run_id }}
+        body: |
+          Manifest: ${{ env.MANIFEST_BRANCH }}
+          Device: ${{ env.DEVICE_NAME }}
+          Target: ${{ env.BUILD_TARGET }}
+          Device tree branch: ${{ env.DEVICE_TREE_BRANCH }}
+          Device tree commit: [${{ steps.devtree_commit.outputs.LATEST_COMMIT }}](${{ env.DEVICE_TREE_URL }}/tree/${{ steps.devtree_commit.outputs.LATEST_COMMIT }})
+          bootable/recovery commit: [${{ steps.recovery_commit.outputs.RECOVERY_COMMIT }}](https://github.com/AERA-Recovery/android_bootable_recovery/tree/${{ steps.recovery_commit.outputs.RECOVERY_COMMIT }})
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
