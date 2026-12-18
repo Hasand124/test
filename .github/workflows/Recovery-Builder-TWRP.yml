@@ -1,16 +1,55 @@
-name: Recovery Build
+name: Recovery Build new
 
 on:
   workflow_dispatch:
     inputs:
-      notification_mode:
-        description: "Select Telegram notification mode"
+      SYNC_URL:
+        description: 'MANIFEST_URL (if want to use SSH keys, use git@github.com:XXXXX)'
         required: true
         type: choice
-        default: quiet
         options:
-          - quiet
-          - loud
+        - https://github.com/AERA-Recovery/android_manifest.git
+      MANIFEST_BRANCH:
+        description: 'TWRP Minimal-Manifest Branch'
+        required: true
+        default: ''
+        type: choice
+        options:
+        - aera-16.0
+      DEVICE_TREE_URL:
+        description: 'Custom Recovery Tree' 
+        required: true
+        default: 'https://github.com/heppysingh/android_device_xiaomi_tornado-AERA'
+      DEVICE_TREE_BRANCH:
+        description: 'Custom Recovery Tree Branch' 
+        required: true
+        default: '' 
+      DEVICE_PATH:
+        description: 'Specify your Device Path' 
+        required: true
+        default: 'device/xiaomi/tornado'
+      DEVICE_NAME:
+        description: 'Specify your Device Codename' 
+        required: true
+        default: 'tornado'
+      MAKEFILE_NAME:
+        description: 'Specify your Device Codename' 
+        required: true
+        default: 'aera_tornado-bp2a-eng'
+      BUILD_TARGET:
+        description: 'Specify your Build Target' 
+        required: true
+        default: 'boot'
+        type: choice
+        options:
+        - boot
+        - recovery
+        - vendorboot
+      TZ:
+        description: 'Specify your Device Codename' 
+        required: true
+        default: 'Asia/Singapore'
+
 
 jobs:
   build:
@@ -19,38 +58,10 @@ jobs:
     permissions:
       contents: write
 
-    env:
-      SYNC_URL: https://github.com/AERA-Recovery/android_manifest.git
-      MANIFEST_BRANCH: "aera-16.0"
-      DEVICE_TREE_URL: https://github.com/heppysingh/android_device_xiaomi_tornado-AERA
-      DEVICE_TREE_BRANCH: ${{ github.ref_name }}
-      DEVICE_PATH: device/xiaomi/tornado
-      DEVICE_NAME: tornado
-      MAKEFILE_NAME: aera_tornado-bp2a-eng
-      BUILD_TARGET: vendorboot
-      TELEGRAM_CHAT_ID: ${{ inputs.notification_mode == 'quiet' && '-1770934683' || '-1770934683' }}
-      TZ: Asia/Kolkata
-
     steps:
 
-    # Cleanup The Actions Workspace Using Custom Composite Run Actions
     - name: Cleanup
       uses: rokibhasansagar/slimhub_actions@main
-
-   # - name: Create Telegram sender script
-   #   run: |
-   #     cat <<'EOF' > /tmp/send_msg.sh
-  #    #!/bin/bash
-    #    MSG="$(printf "$1")"
-     #   curl -s --fail \
-    #      -X POST "https://api.telegram.org/bot${{ secrets.TELEGRAM_BOT_TOKEN }}/sendMessage" \
-      #    -d chat_id="${{ env.TELEGRAM_CHAT_ID }}" \
-    #      -d text="$MSG" \
-     #     -d parse_mode="Markdown" \
-     #     -d disable_web_page_preview=true \
-   #     > /dev/null 2>&1 || true
-   #     EOF
-     #   chmod +x /tmp/send_msg.sh
 
     - name: Set Swap Space
       uses: pierotofy/set-swap-space@master
@@ -67,7 +78,6 @@ jobs:
 
     - name: Initialize workspace
       run: |
-        /tmp/send_msg.sh "🚀 *Starting AERA build* for \`${{ env.DEVICE_NAME }}\` (\`${{ env.DEVICE_TREE_BRANCH }}\`)\n🔗 [View Workflow Run](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})"
         mkdir workspace
         cd workspace
         echo "workspace-folder=$(pwd)" >> $GITHUB_OUTPUT
@@ -99,10 +109,8 @@ jobs:
         distribution: 'zulu'
         java-version: '11'
 
-
     - name: Sync AERA sources and minimal manifest
       run: |
-        /tmp/send_msg.sh "🌐 Syncing AERA sources..."
         mkdir ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }} && \
           cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}
         repo init --depth=1 -u ${{ env.SYNC_URL }} -b ${{ env.MANIFEST_BRANCH }}
@@ -116,12 +124,10 @@ jobs:
         RECOVERY_COMMIT=$(git rev-parse --short=7 HEAD)
         echo "RECOVERY_COMMIT=$RECOVERY_COMMIT" >> $GITHUB_OUTPUT
         echo "Latest bootable/recovery commit: $RECOVERY_COMMIT"
-        /tmp/send_msg.sh "🔁 bootable/recovery: [${RECOVERY_COMMIT}](https://github.com/AERA-Recovery/android_bootable_recovery/tree/${RECOVERY_COMMIT})"
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
     - name: Clone device tree
       run: |
-        /tmp/send_msg.sh "🌲 Cloning device tree for \`${{ env.DEVICE_NAME }}\`..."
         cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}
         mkdir -p ${{ env.DEVICE_PATH }}
         git clone --depth=1 ${{ env.DEVICE_TREE_URL }} -b ${{ env.DEVICE_TREE_BRANCH }} ./${{ env.DEVICE_PATH }}
@@ -134,12 +140,10 @@ jobs:
         LATEST_COMMIT=$(git rev-parse --short=7 HEAD)
         echo "LATEST_COMMIT=$LATEST_COMMIT" >> $GITHUB_OUTPUT
         echo "Latest device tree commit: $LATEST_COMMIT"
-        /tmp/send_msg.sh "🌲 Device tree: [${LATEST_COMMIT}](${{ env.DEVICE_TREE_URL }}/tree/$LATEST_COMMIT)"
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
     - name: Show system resources
       run: |
-        /tmp/send_msg.sh "📊 Checking runner resources..."
         echo "CPU cores:"
         nproc
         echo
@@ -155,7 +159,6 @@ jobs:
 
     - name: Building recovery
       run: |
-        /tmp/send_msg.sh "⚙️ Starting build for \`${{ env.DEVICE_NAME }}\`..."
         cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}
 
         python3 - <<'PYEOF'
@@ -175,11 +178,12 @@ jobs:
             assert target in src, "invocationEnv target not found in soong.go"
             with open(path, "w") as f:
                 f.write(src.replace(target, inject, 1))
-            print("Patched build/soong/ui/build/soong.go to forward GOMEMLIMIT and GOGC")
+            print("Patched build/soong/ui/build/soong.go")
 
         gpu_path = "bootable/recovery/aeraui/core/gpu_renderer.cpp"
         with open(gpu_path, "r") as f:
             gpu_src = f.read()
+
         gpu_target = (
             '    GRDrmBufferInfo info{};\n'
             '    info.dma_buf_fd = handle->data[0];\n'
@@ -195,6 +199,7 @@ jobs:
             '      return false;\n'
             '    }\n'
         )
+
         gpu_inject = (
             '    GRDrmBufferInfo info{};\n'
             '    info.width = static_cast<int>(actual.width);\n'
@@ -216,11 +221,12 @@ jobs:
             '      return false;\n'
             '    }\n'
         )
+
         if 'fd_index < handle->numFds' not in gpu_src:
             assert gpu_target in gpu_src, "import_scanout block not found in gpu_renderer.cpp"
             with open(gpu_path, "w") as f:
                 f.write(gpu_src.replace(gpu_target, gpu_inject, 1))
-            print("Patched bootable/recovery/aeraui/core/gpu_renderer.cpp for multi-fd Gralloc4 dma-buf import")
+            print("Patched gpu_renderer.cpp for multi-fd Gralloc4 dma-buf import")
         PYEOF
 
         set +e
@@ -245,7 +251,6 @@ jobs:
           echo "Build exited with code $BUILD_STATUS"
           echo "Recent OOM/kernel kill messages (if any):"
           sudo dmesg -T | grep -iE 'oom|killed process|out of memory' | tail -n 20 || true
-          /tmp/send_msg.sh "❌ Build failed (exit code \`${BUILD_STATUS}\`) for \`${{ env.DEVICE_NAME }}\` (\`${{ env.DEVICE_TREE_BRANCH }}\`)\n🔗 [View Workflow Run](https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }})"
           exit "$BUILD_STATUS"
         fi
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
@@ -253,7 +258,6 @@ jobs:
     - name: Show system resources post-build
       if: always()
       run: |
-        /tmp/send_msg.sh "📊 Checking runner resources after build..."
         echo "CPU cores:"
         nproc
         echo
@@ -285,11 +289,3 @@ jobs:
           bootable/recovery commit: [${{ steps.recovery_commit.outputs.RECOVERY_COMMIT }}](https://github.com/AERA-Recovery/android_bootable_recovery/tree/${{ steps.recovery_commit.outputs.RECOVERY_COMMIT }})
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-    - name: Notify Release
-      if: success()
-      run: |
-        RELEASE_URL="https://github.com/${{ github.repository }}/releases/tag/${{ github.run_id }}"
-        DEVICE_TREE_BROWSE_URL="${{ env.DEVICE_TREE_URL }}/tree/${{ steps.devtree_commit.outputs.LATEST_COMMIT }}"
-        RECOVERY_BROWSE_URL="https://github.com/AERA-Recovery/android_bootable_recovery/tree/${{ steps.recovery_commit.outputs.RECOVERY_COMMIT }}"
-        /tmp/send_msg.sh "📦 *Build complete!*\n🔗 [Download]($RELEASE_URL)\n🌲 Device tree branch: \`${{ env.DEVICE_TREE_BRANCH }}\`\n🌲 Device tree commit: [${{ steps.devtree_commit.outputs.LATEST_COMMIT }}]($DEVICE_TREE_BROWSE_URL)\n🔁 bootable/recovery commit: [${{ steps.recovery_commit.outputs.RECOVERY_COMMIT }}]($RECOVERY_BROWSE_URL)"
