@@ -13,12 +13,12 @@ jobs:
     env:
       SYNC_URL: https://github.com/AERA-Recovery/android_manifest.git
       MANIFEST_BRANCH: "aera-16.0"
-      DEVICE_TREE_URL: https://github.com/Micloudtest/amit-hst.git
+      DEVICE_TREE_URL: https://github.com/Micloudtest/ZAZA1.git
       DEVICE_TREE_BRANCH: AERA
-      DEVICE_PATH: device/xiaomi/amethyst
-      DEVICE_NAME: amethyst
-      MAKEFILE_NAME: aera_amethyst-bp2a-eng
-      BUILD_TARGET: recovery
+      DEVICE_PATH: device/xiaomi/zircon
+      DEVICE_NAME: zircon
+      MAKEFILE_NAME: aera_zircon-bp2a-eng
+      BUILD_TARGET: vendorboot
       TZ: Asia/Kolkata
 
     steps:
