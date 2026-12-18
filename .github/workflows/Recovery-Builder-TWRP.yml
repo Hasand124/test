@@ -37,20 +37,20 @@ jobs:
     - name: Cleanup
       uses: rokibhasansagar/slimhub_actions@main
 
-    - name: Create Telegram sender script
-      run: |
-        cat <<'EOF' > /tmp/send_msg.sh
-        #!/bin/bash
-        MSG="$(printf "$1")"
-        curl -s --fail \
-          -X POST "https://api.telegram.org/bot${{ secrets.TELEGRAM_BOT_TOKEN }}/sendMessage" \
-          -d chat_id="${{ env.TELEGRAM_CHAT_ID }}" \
-          -d text="$MSG" \
-          -d parse_mode="Markdown" \
-          -d disable_web_page_preview=true \
-        > /dev/null 2>&1 || true
-        EOF
-        chmod +x /tmp/send_msg.sh
+   # - name: Create Telegram sender script
+   #   run: |
+   #     cat <<'EOF' > /tmp/send_msg.sh
+  #    #!/bin/bash
+    #    MSG="$(printf "$1")"
+     #   curl -s --fail \
+    #      -X POST "https://api.telegram.org/bot${{ secrets.TELEGRAM_BOT_TOKEN }}/sendMessage" \
+      #    -d chat_id="${{ env.TELEGRAM_CHAT_ID }}" \
+    #      -d text="$MSG" \
+     #     -d parse_mode="Markdown" \
+     #     -d disable_web_page_preview=true \
+   #     > /dev/null 2>&1 || true
+   #     EOF
+     #   chmod +x /tmp/send_msg.sh
 
     - name: Set Swap Space
       uses: pierotofy/set-swap-space@master
