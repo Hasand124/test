@@ -18,7 +18,7 @@ jobs:
       DEVICE_PATH: device/xiaomi/amethyst
       DEVICE_NAME: amethyst
       MAKEFILE_NAME: aera_amethyst-bp2a-eng
-      BUILD_TARGET: vendorboot
+      BUILD_TARGET: recovery
       TZ: Asia/Kolkata
 
     steps:
