@@ -18,7 +18,7 @@ on:
         description: 'Custom Recovery Tree Branch'
         required: true
         default: 'AERA'
-      DEVICE:
+      DEVICE_NAMES:
         description: 'Device Name'
         required: true
         default: ''
@@ -44,9 +44,9 @@ jobs:
       MANIFEST_BRANCH: ${{ inputs.MANIFEST_BRANCHS }}
       DEVICE_TREE_URL: ${{ inputs.DEVICE_TREE }}
       DEVICE_TREE_BRANCH: ${{ inputs.DEVICE_TREE_BRANCHS }}
-      DEVICE_PATH: device/xiaomi/${{ inputs.DEVICE }}
-      DEVICE_NAME: ${{ inputs.DEVICE }}
-      MAKEFILE_NAME: aera_${{ inputs.DEVICE }}-bp2a-eng
+      DEVICE_PATH: device/xiaomi/${{ inputs.DEVICE_NAMES }}
+      DEVICE_NAME: ${{ inputs.DEVICE_NAMES }}
+      MAKEFILE_NAME: aera_${{ inputs.DEVICE_NAMES }}-bp2a-eng
       BUILD_TARGET: ${{ inputs.BUILD_TARGETS }}
       TZ: Asia/Kolkata
 
