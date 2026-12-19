@@ -14,7 +14,7 @@ on:
       DEVICE_TREE_URL:
         description: "Blossom device tree repository"
         required: true
-        default: "https://github.com/MrGadget84/recovery_device_xiaomi_blossom"
+        default: ""
       DEVICE_TREE_BRANCH:
         description: "Device tree branch"
         required: true
