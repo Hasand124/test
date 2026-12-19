@@ -1,7 +1,6 @@
 name: Recovery Build new
 
 on:
-on:
   workflow_dispatch:
     inputs:
       MANIFEST_BRANCHS:
