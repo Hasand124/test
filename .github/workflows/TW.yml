@@ -1,4 +1,4 @@
-name: Recovery Build new
+name: Recovery Build
 
 on:
   workflow_dispatch:
