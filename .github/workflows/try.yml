@@ -2,6 +2,35 @@ name: Recovery Build AIR
 
 on:
   workflow_dispatch:
+    inputs:
+      MANIFEST_BRANCHS:
+        description: 'AERA Manifest Branch'
+        required: true
+        default: 'aera-16.0'
+        type: choice
+        options:
+        - aera-16.0
+      DEVICE_TREE:
+        description: 'Custom Recovery Tree'
+        required: true
+        default: 'https://github.com/lazycodebuilder/recovery_rmx1851'
+      DEVICE_TREE_BRANCHS:
+        description: 'Custom Recovery Tree Branch'
+        required: true
+        default: 'AERA'
+      DEVICE_NAMES:
+        description: 'Device Name'
+        required: true
+        default: ''
+      BUILD_TARGETS:
+        description: 'Specify your Build Target'
+        required: true
+        default: 'recovery'
+        type: choice
+        options:
+        - boot
+        - recovery
+        - vendorboot
 
 jobs:
   build:
@@ -13,13 +42,13 @@ jobs:
 
     env:
       SYNC_URL: https://github.com/AERA-Recovery/android_manifest.git
-      MANIFEST_BRANCH: aera-16.0
-      DEVICE_TREE_URL: https://github.com/Romeo13card-sys/device_xiaomi_fog-TWRP
-      DEVICE_TREE_BRANCH: aera-16.0
-      DEVICE_PATH: device/xiaomi/fog
-      DEVICE_NAME: fog
-      MAKEFILE_NAME: twrp_fog-bp2a-eng
-      BUILD_TARGET: bootimage
+      MANIFEST_BRANCH: ${{ inputs.MANIFEST_BRANCHS }}
+      DEVICE_TREE_URL: ${{ inputs.DEVICE_TREE }} 
+      DEVICE_TREE_BRANCH: ${{ inputs.DEVICE_TREE_BRANCHS }}
+      DEVICE_PATH: device/xiaomi/${{ inputs.DEVICE_NAMES }}
+      DEVICE_NAME: ${{ inputs.DEVICE_NAMES }}
+      MAKEFILE_NAME: twrp_${{ inputs.DEVICE_NAMES }}-bp2a-eng
+      BUILD_TARGET: ${{ inputs.BUILD_TARGETS }}image
       BUILD_JOBS: '2'
       GOMAXPROCS: '2'
       GOGC: '50'
