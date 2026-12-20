@@ -58,95 +58,84 @@ jobs:
     - name: Set Swap Space
       uses: pierotofy/set-swap-space@master
       with:
-       swap-size-gb: 10
+        swap-size-gb: 10
 
     - name: Enable zram
       run: |
-       sudo modprobe zram
-       ZRAM_DEV=$(sudo zramctl --find --size 12G --algorithm zstd)
-       sudo mkswap "$ZRAM_DEV"
-       sudo swapon -p 100 "$ZRAM_DEV"
-       swapon --show
+        sudo modprobe zram
+        ZRAM_DEV=$(sudo zramctl --find --size 12G --algorithm zstd)
+        sudo mkswap "$ZRAM_DEV"
+        sudo swapon -p 100 "$ZRAM_DEV"
+        swapon --show
 
     - name: Initialize workspace
-      id: pwd
       run: |
-       mkdir -p workspace
-       cd workspace
-
-       git config --global user.name "Samuel Kendall"
-       git config --global user.email "kinguser981@gmail.com"
-
-       echo "workspace-folder=$(pwd)" >> "$GITHUB_OUTPUT"
+        mkdir workspace
+        cd workspace
+        git config --global user.name "Samuel Kendall"
+        git config --global user.email "kinguser981@gmail.com"
+        
+        echo "workspace-folder=$(pwd)" >> $GITHUB_OUTPUT
+      id: pwd
 
     - name: Install dependencies
       run: |
-       sudo apt-get update
+        sudo apt-get update
 
-       sudo apt-get install -y \
-        git aria2 ccache python3 python-is-python3 bc bison build-essential \
-        curl flex g++-multilib gcc-multilib gnupg gperf imagemagick \
-        lib32ncurses-dev lib32readline-dev lib32z1-dev liblz4-tool \
-        libncurses-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils \
-        lzop pngcrush rsync schedtool squashfs-tools xsltproc zip \
-        zlib1g-dev unzip openssh-server tmux
+        sudo apt-get install -y \
+          git aria2 ccache python3 python-is-python3 bc bison build-essential \
+          curl flex g++-multilib gcc-multilib gnupg gperf imagemagick \
+          lib32ncurses-dev lib32readline-dev lib32z1-dev liblz4-tool \
+          libncurses-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils \
+          lzop pngcrush rsync schedtool squashfs-tools xsltproc zip \
+          zlib1g-dev unzip openssh-server tmux
 
-       sudo curl --create-dirs -L \
-         -o /usr/local/bin/repo \
-         https://storage.googleapis.com/git-repo-downloads/repo
+        sudo curl --create-dirs -L \
+          -o /usr/local/bin/repo \
+          https://storage.googleapis.com/git-repo-downloads/repo
 
-       sudo chmod a+rx /usr/local/bin/repo
-       repo --version
+        sudo chmod a+rx /usr/local/bin/repo
+
+        repo --version
 
     - name: Install OpenJDK
       uses: actions/setup-java@v6
       with:
-       distribution: zulu
-       java-version: '11'
+        distribution: 'zulu'
+        java-version: '11'
 
     - name: Sync AERA sources and minimal manifest
+      run: |
+        mkdir ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }} && \
+          cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}
+        repo init --depth=1 -u ${{ env.SYNC_URL }} -b ${{ env.MANIFEST_BRANCH }}
+        repo sync -c --force-sync --no-clone-bundle --no-tags -j$(nproc)
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
-     run: |
-        mkdir -p "${MANIFEST_BRANCH}"
-        cd "${MANIFEST_BRANCH}"
-
-        repo init --depth=1 -u "${SYNC_URL}" -b "${MANIFEST_BRANCH}"
-
-        repo sync -c --force-sync --no-clone-bundle --no-tags -j"$(nproc)"
 
     - name: Get latest bootable/recovery commit
       id: recovery_commit
-      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
       run: |
-       cd "${MANIFEST_BRANCH}/bootable/recovery"
-
-       RECOVERY_COMMIT=$(git rev-parse --short=7 HEAD)
-
-       echo "RECOVERY_COMMIT=$RECOVERY_COMMIT" >> "$GITHUB_OUTPUT"
-       echo "Latest recovery commit: $RECOVERY_COMMIT"
+        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/bootable/recovery
+        RECOVERY_COMMIT=$(git rev-parse --short=7 HEAD)
+        echo "RECOVERY_COMMIT=$RECOVERY_COMMIT" >> $GITHUB_OUTPUT
+        echo "Latest bootable/recovery commit: $RECOVERY_COMMIT"
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
     - name: Clone device tree
-      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
       run: |
-       cd "${MANIFEST_BRANCH}"
-
-       mkdir -p "${DEVICE_PATH}"
-
-       git clone --depth=1 \
-        -b "${DEVICE_TREE_BRANCH}" \
-        "${DEVICE_TREE_URL}" \
-        "${DEVICE_PATH}"
+        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}
+        mkdir -p ${{ env.DEVICE_PATH }}
+        git clone --depth=1 ${{ env.DEVICE_TREE_URL }} -b ${{ env.DEVICE_TREE_BRANCH }} ./${{ env.DEVICE_PATH }}
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
     - name: Get latest device tree commit
       id: devtree_commit
-      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
       run: |
-        cd "${MANIFEST_BRANCH}/${DEVICE_PATH}"
-
+        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/${{ env.DEVICE_PATH }}
         LATEST_COMMIT=$(git rev-parse --short=7 HEAD)
-
-        echo "LATEST_COMMIT=$LATEST_COMMIT" >> "$GITHUB_OUTPUT"
+        echo "LATEST_COMMIT=$LATEST_COMMIT" >> $GITHUB_OUTPUT
         echo "Latest device tree commit: $LATEST_COMMIT"
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
     - name: Validate device tree JSON
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
@@ -159,126 +148,84 @@ jobs:
        while IFS= read -r -d '' file; do
          echo "Checking: $file"
 
-        python3 -m json.tool "$file" > /dev/null || {
+         python3 -m json.tool "$file" > /dev/null || {
           echo "::error::Invalid JSON: $file"
-          exit 1
+           exit 1
         }
        done
 
        echo "Device tree JSON validation completed."
+    
 
     - name: Show system resources
       run: |
-       echo "CPU:"
-       nproc
-
-       echo "Memory:"
-       free -h
-
-       echo "Swap:"
-       swapon --show
-
-       echo "Disk:"
-       df -h
+        echo "CPU cores:"
+        nproc
+        echo
+        echo "Memory:"
+        free -h
+        echo
+        echo "Swap:"
+        swapon --show
+        echo
+        echo "Disk:"
+        df -h
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
     - name: Building recovery
-      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
       run: |
-       cd "${MANIFEST_BRANCH}"
+        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}
 
-       set +e
-       source build/envsetup.sh
-       ENV_STATUS=$?
-       set -e
+        set +e
+        source build/envsetup.sh
+        export ALLOW_MISSING_DEPENDENCIES=true
+        export _JAVA_OPTIONS="-Xmx4g"
+        export GOMEMLIMIT="12GiB"
+        export GOGC="40"
+        set -e
 
-       if [ "$ENV_STATUS" -ne 0 ]; then
-         echo "::error::Failed to initialize build environment"
-         exit "$ENV_STATUS"
-       fi
+        lunch ${{ env.MAKEFILE_NAME }}
 
-       export ALLOW_MISSING_DEPENDENCIES=true
-       export _JAVA_OPTIONS="-Xmx4g"
-       export GOMEMLIMIT="12GiB"
-       export GOGC="40"
+        JOBS=$(( $(nproc --all) > 2 ? $(nproc --all) - 1 : 1 ))
+        echo "Building with -j${JOBS}"
 
-       lunch "${MAKEFILE_NAME}"
+        set +e
+        mka adbd ${{ env.BUILD_TARGET }}image -j"$JOBS"
+        BUILD_STATUS=$?
+        set -e
 
-       JOBS=$(( $(nproc --all) > 2 ? $(nproc --all) - 1 : 1 ))
-
-       echo "Building with -j${JOBS}"
-       echo "Target: ${BUILD_TARGET}"
- 
-       set +e
-       mka adbd "${BUILD_TARGET}image" -j"${JOBS}"
-       BUILD_STATUS=$?
-       set -e
-
-       if [ "$BUILD_STATUS" -ne 0 ]; then
-        echo "::error::Build failed with exit code $BUILD_STATUS"
-
-        echo "=================================="
-        echo "SOONG JSON DIAGNOSTICS"
-        echo "=================================="
-
-        FILE="out/soong/soong.${DEVICE_NAME}.extra.variables"
-
-        if [ -f "$FILE" ]; then
-          python3 -m json.tool "$FILE" > /dev/null || {
-            echo "Invalid JSON detected:"
-            nl -ba "$FILE" | sed -n '35,45p'
-          }
-        else
-          echo "Soong extra variables file not found."
-        fi
-
-        echo "=================================="
-        echo "OOM DIAGNOSTICS"
-        echo "=================================="
-
-        sudo dmesg -T 2>/dev/null |
-          grep -iE 'oom|killed process|out of memory' |
-          tail -n 20 || true
-
-        exit "$BUILD_STATUS"
-       fi
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
     - name: Show system resources post-build
       if: always()
       run: |
-       echo "CPU:"
-       nproc
-
-       echo "Memory:"
-       free -h
-
-       echo "Swap:"
-       swapon --show || true
-
-       echo "Disk:"
-       df -h
+        echo "CPU cores:"
+        nproc
+        echo
+        echo "Memory:"
+        free -h
+        echo
+        echo "Swap:"
+        swapon --show
+        echo
+        echo "Disk:"
+        df -h
 
     - name: Upload to Release
-      if: success()
       uses: softprops/action-gh-release@v3
       with:
         files: |
           ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/out/target/product/${{ env.DEVICE_NAME }}/AERA-R*.img
           ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/out/target/product/${{ env.DEVICE_NAME }}/AERA-R*.zip
-
+        continue-on-error: true
         name: ${{ env.DEVICE_NAME }}-${{ env.DEVICE_TREE_BRANCH }}-${{ steps.devtree_commit.outputs.LATEST_COMMIT }}
         tag_name: ${{ github.run_id }}
- 
-      body: |
-        ## AERA Recovery Build
-
-        - Manifest: ${{ env.MANIFEST_BRANCH }}
-        - Device: ${{ env.DEVICE_NAME }}
-        - Target: ${{ env.BUILD_TARGET }}
-        - Device Tree Branch: ${{ env.DEVICE_TREE_BRANCH }}
-
-        - Device Tree Commit: [${{ steps.devtree_commit.outputs.LATEST_COMMIT }}](${{ env.DEVICE_TREE_URL }}/tree/${{ steps.devtree_commit.outputs.LATEST_COMMIT }})
-
-        - Recovery Commit: [${{ steps.recovery_commit.outputs.RECOVERY_COMMIT }}](https://github.com/AERA-Recovery/android_bootable_recovery/tree/${{ steps.recovery_commit.outputs.RECOVERY_COMMIT }})
-
-    env:
-      GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        body: |
+          Manifest: ${{ env.MANIFEST_BRANCH }}
+          Device: ${{ env.DEVICE_NAME }}
+          Target: ${{ env.BUILD_TARGET }}
+          Device tree branch: ${{ env.DEVICE_TREE_BRANCH }}
+          Device tree commit: [${{ steps.devtree_commit.outputs.LATEST_COMMIT }}](${{ env.DEVICE_TREE_URL }}/tree/${{ steps.devtree_commit.outputs.LATEST_COMMIT }})
+          bootable/recovery commit: [${{ steps.recovery_commit.outputs.RECOVERY_COMMIT }}](https://github.com/AERA-Recovery/android_bootable_recovery/tree/${{ steps.recovery_commit.outputs.RECOVERY_COMMIT }})
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
