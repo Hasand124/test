@@ -1,0 +1,214 @@
+name: Recovery Build AIR
+
+on:
+  workflow_dispatch:
+
+jobs:
+  build:
+    if: github.event.repository.owner.id == github.event.sender.id
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    permissions:
+      contents: write
+
+    env:
+      SYNC_URL: https://github.com/AERA-Recovery/android_manifest.git
+      MANIFEST_BRANCH: aera-16.0
+      DEVICE_TREE_URL: https://github.com/Romeo13card-sys/device_xiaomi_fog-TWRP
+      DEVICE_TREE_BRANCH: aera-16.0
+      DEVICE_PATH: device/xiaomi/fog
+      DEVICE_NAME: fog
+      MAKEFILE_NAME: twrp_fog-bp2a-eng
+      BUILD_TARGET: bootimage
+      BUILD_JOBS: '2'
+      GOMAXPROCS: '2'
+      GOGC: '50'
+      GOMEMLIMIT: 10GiB
+      TZ: Europe/Moscow
+
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Cleanup
+        uses: rokibhasansagar/slimhub_actions@c2a6e4317d3de2b623ac7395b05e9d2149e8289b
+
+      - name: Initialize workspace
+        id: pwd
+        run: |
+          mkdir -p workspace
+          echo "workspace-folder=$GITHUB_WORKSPACE/workspace" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare the build environment
+        working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+        run: |
+          set -eo pipefail
+          curl -fL --retry 3 \
+            -o android_build_env.sh \
+            https://gitlab.com/OrangeFox/misc/scripts/-/raw/master/setup/android_build_env.sh
+          sudo bash android_build_env.sh
+
+          if ! command -v repo >/dev/null 2>&1; then
+            sudo curl -fLsS \
+              -o /usr/local/bin/repo \
+              https://storage.googleapis.com/git-repo-downloads/repo
+            sudo chmod a+rx /usr/local/bin/repo
+          fi
+
+          repo version
+
+      - name: Install OpenJDK
+        uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: '11'
+
+      - name: Sync AERA sources and minimal manifest
+        working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+        run: |
+          set -eo pipefail
+          mkdir -p "$MANIFEST_BRANCH"
+          cd "$MANIFEST_BRANCH"
+
+          repo init --depth=1 -u "$SYNC_URL" -b "$MANIFEST_BRANCH"
+          repo sync -c --force-sync --no-clone-bundle --no-tags -j4 \
+            2>&1 | tee "$GITHUB_WORKSPACE/repo-sync.log"
+
+          test -f build/envsetup.sh
+          test -f system/tools/mkbootimg/unpack_bootimg.py
+
+      - name: Get latest bootable/recovery commit
+        id: recovery_commit
+        working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+        run: |
+          cd "$MANIFEST_BRANCH/bootable/recovery"
+          echo "RECOVERY_COMMIT=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Clone fog device tree
+        working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+        run: |
+          set -eo pipefail
+          cd "$MANIFEST_BRANCH"
+          mkdir -p "$DEVICE_PATH"
+
+          git clone --depth=1 --branch "$DEVICE_TREE_BRANCH" \
+            "$DEVICE_TREE_URL" "$DEVICE_PATH"
+
+          test -f "$DEVICE_PATH/BoardConfig.mk"
+          test -f "$DEVICE_PATH/scripts/prepare-prebuilt.sh"
+
+      - name: Get latest device tree commit
+        id: devtree_commit
+        working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+        run: |
+          cd "$MANIFEST_BRANCH/$DEVICE_PATH"
+          echo "LATEST_COMMIT=$(git rev-parse --short=7 HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Prepare OrangeFox kernel for fog
+        working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+        run: |
+          set -eo pipefail
+          cd "$MANIFEST_BRANCH"
+
+          bash "$DEVICE_PATH/scripts/prepare-prebuilt.sh" \
+            2>&1 | tee "$GITHUB_WORKSPACE/prebuilt.log"
+
+          test -s "$DEVICE_PATH/prebuilt/Image.gz"
+
+      - name: Set Swap Space
+        uses: pierotofy/set-swap-space@fc79b3f67fa8a838184ce84a674ca12238d2c761
+        with:
+          swap-size-gb: 30
+
+      - name: Show system resources
+        run: |
+          nproc
+          free -h
+          df -h /
+          swapon --show || true
+
+      - name: Building recovery as boot.img
+        working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+        run: |
+          set -eo pipefail
+          cd "$MANIFEST_BRANCH"
+
+          source build/envsetup.sh
+          export ALLOW_MISSING_DEPENDENCIES=true
+
+          lunch "$MAKEFILE_NAME"
+
+          m -j"$BUILD_JOBS" adbd "$BUILD_TARGET" \
+            2>&1 | tee "$GITHUB_WORKSPACE/build.log"
+
+      - name: Show system resources post-build
+        run: |
+          free -h
+          df -h /
+
+      - name: Collect recovery image for release
+        working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+        run: |
+          set -eo pipefail
+
+          PRODUCT_OUT="$MANIFEST_BRANCH/out/target/product/$DEVICE_NAME"
+          RELEASE_DIR="$GITHUB_WORKSPACE/release-assets"
+
+          mkdir -p "$RELEASE_DIR"
+
+          echo "=== Output files ==="
+          ls -lah "$PRODUCT_OUT" | tail -60
+
+          test -s "$PRODUCT_OUT/boot.img" || {
+            echo '::error::bootimage target produced no boot.img'
+            exit 1
+          }
+
+          cp -v "$PRODUCT_OUT/boot.img" "$RELEASE_DIR/"
+
+          find "$PRODUCT_OUT" -maxdepth 1 -type f \
+            \( -name 'AERA-R*.img' -o -name 'AERA-R*.zip' \) \
+            -exec cp -v {} "$RELEASE_DIR/" \;
+
+          cd "$RELEASE_DIR"
+          sha256sum boot.img > SHA256SUMS
+
+          ls -lh
+
+      - name: Upload recovery artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: AERA-16.0-fog-UNTESTED
+          path: release-assets/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Upload to Release
+        uses: softprops/action-gh-release@v3
+        with:
+          files: ${{ github.workspace }}/release-assets/*
+          fail_on_unmatched_files: true
+          name: fog-aera-16.0-${{ steps.devtree_commit.outputs.LATEST_COMMIT }}
+          tag_name: ${{ github.run_id }}
+          body: |
+            Manifest: aera-16.0
+            Device: fog (Redmi 10C)
+            Target: bootimage (recovery-as-boot)
+            Device tree commit: ${{ steps.devtree_commit.outputs.LATEST_COMMIT }}
+            Recovery source commit: ${{ steps.recovery_commit.outputs.RECOVERY_COMMIT }}
+            UNTESTED: check image on device before distributing.
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Upload build logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: AERA-fog-build-logs
+          path: |
+            repo-sync.log
+            prebuilt.log
+            build.log
+          if-no-files-found: ignore
+          retention-days: 7
