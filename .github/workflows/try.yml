@@ -222,7 +222,6 @@ jobs:
           tag_name: ${{ github.run_id }}
           body: |
             Manifest: aera-16.0
-            Device: fog (Redmi 10C)
             Target: bootimage (recovery-as-boot)
             Device tree commit: ${{ steps.devtree_commit.outputs.LATEST_COMMIT }}
             Recovery source commit: ${{ steps.recovery_commit.outputs.RECOVERY_COMMIT }}
