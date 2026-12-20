@@ -72,6 +72,9 @@ jobs:
       run: |
         mkdir workspace
         cd workspace
+        git config --global user.name "Samuel Kendall"
+        git config --global user.email "kinguser981@gmail.com"
+        
         echo "workspace-folder=$(pwd)" >> $GITHUB_OUTPUT
       id: pwd
 
