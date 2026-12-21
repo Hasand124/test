@@ -1,168 +1,332 @@
-name: Recovery Build new2
+name: Recovery Build
 
 on:
   workflow_dispatch:
+    inputs:
+      device_tree_branch:
+        description: "Select Device Tree branch"
+        required: true
+        default: "aera-16.0"
+        type: choice
+        options:
+          - "aera-16.0"
+          - "auto-dfe"
+
+      build_type:
+        description: "Select build type"
+        required: true
+        default: "None"
+        type: choice
+        options:
+          - "None"
+          - "Stable"
+
+      maintainer_patch_version:
+        description: "Maintainer patch version (Stable only)"
+        required: false
+        default: ""
 
 jobs:
   build:
     if: github.event.repository.owner.id == github.event.sender.id
     runs-on: ubuntu-24.04
+    timeout-minutes: 360
+
     permissions:
       contents: write
 
     env:
       SYNC_URL: https://github.com/AERA-Recovery/android_manifest.git
       MANIFEST_BRANCH: "aera-16.0"
-      DEVICE_TREE_URL: https://github.com/Micloudtest/RI_IBY.git
-      DEVICE_TREE_BRANCH: AERA
-      DEVICE_PATH: device/xiaomi/ruby
-      DEVICE_NAME: ruby
-      MAKEFILE_NAME: aera_ruby-bp2a-eng
-      BUILD_TARGET: boot
-      TZ: Asia/Kolkata
+
+      DEVICE_TREE_URL: https://github.com/AzzyC/android_device_xiaomi_peridot-AERA
+      DEVICE_TREE_BRANCH: ${{ inputs.device_tree_branch }}
+
+      DEVICE_PATH: device/xiaomi/peridot
+      DEVICE_NAME: peridot
+      BUILD_TARGET: recovery
+
+      TZ: Europe/London
+
+      USE_CCACHE: "1"
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 4G
+      CCACHE_COMPILERCHECK: content
 
     steps:
 
+    # Cleanup workspace
     - name: Cleanup
       uses: rokibhasansagar/slimhub_actions@main
 
-    - name: Set Swap Space
-      uses: pierotofy/set-swap-space@master
-      with:
-        swap-size-gb: 10
-
-    - name: Enable zram
-      run: |
-        sudo modprobe zram
-        ZRAM_DEV=$(sudo zramctl --find --size 12G --algorithm zstd)
-        sudo mkswap "$ZRAM_DEV"
-        sudo swapon -p 100 "$ZRAM_DEV"
-        swapon --show
-
+    # Initialize workspace
     - name: Initialize workspace
-      run: |
-        mkdir workspace
-        cd workspace
-        echo "workspace-folder=$(pwd)" >> $GITHUB_OUTPUT
       id: pwd
+      run: |
+        mkdir -p workspace
+        echo "workspace-folder=$(pwd)/workspace" >> "$GITHUB_OUTPUT"
 
-    - name: Prepare the environment
-      run:  curl -LSs https://raw.githubusercontent.com/akhilnarang/scripts/refs/heads/master/setup/android_build_env.sh | bash -
+    # Prepare build environment
+    - name: Prepare the build environment
+      run: |
+        curl -fL -O "https://gitlab.com/OrangeFox/misc/scripts/-/raw/master/setup/android_build_env.sh"
+        sudo bash android_build_env.sh
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
+    # Restore compiler cache
+    - name: Restore compiler cache
+      id: ccache_restore
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ env.CCACHE_DIR }}
+        key: ${{ env.MANIFEST_BRANCH }}-peridot-ccache
+
+    # Install Java
     - name: Install OpenJDK
       uses: actions/setup-java@v6
       with:
-        distribution: 'zulu'
+        distribution: zulu
         java-version: '11'
 
+    # Sync AERA sources
     - name: Sync AERA sources and minimal manifest
       run: |
-        mkdir ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }} && \
-          cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}
-        repo init --depth=1 -u ${{ env.SYNC_URL }} -b ${{ env.MANIFEST_BRANCH }}
-        repo sync -c --force-sync --no-clone-bundle --no-tags -j$(nproc)
+        mkdir -p "${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}"
+        cd "${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}"
+
+        repo init --depth=1 \
+          -u "${{ env.SYNC_URL }}" \
+          -b "${{ env.MANIFEST_BRANCH }}"
+
+        repo sync -c --force-sync --no-clone-bundle --no-tags -j"$(nproc)"
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
+    # Synthetic Password v4 support
+    - name: Cherry-pick Synthetic Password v4 support
+      run: |
+        cd "${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/system/vold"
+
+        git config user.name "GitHub Actions"
+        git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+        git fetch --depth=2 \
+          https://gitlab.com/OrangeFox/system/vold.git \
+          ed212cd23e816676e3092de233613eaa53f8fe21
+
+        git cherry-pick FETCH_HEAD
+
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+
+    # Get recovery commit
     - name: Get latest bootable/recovery commit
       id: recovery_commit
       run: |
-        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/bootable/recovery
+        cd "${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/bootable/recovery"
+
         RECOVERY_COMMIT=$(git rev-parse --short=7 HEAD)
-        echo "RECOVERY_COMMIT=$RECOVERY_COMMIT" >> $GITHUB_OUTPUT
-        echo "Latest bootable/recovery commit: $RECOVERY_COMMIT"
+
+        echo "RECOVERY_COMMIT=$RECOVERY_COMMIT" >> "$GITHUB_OUTPUT"
+
+        echo "Latest recovery commit: $RECOVERY_COMMIT"
+
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
+    # Clone device tree
     - name: Clone device tree
       run: |
-        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}
-        mkdir -p ${{ env.DEVICE_PATH }}
-        git clone --depth=1 ${{ env.DEVICE_TREE_URL }} -b ${{ env.DEVICE_TREE_BRANCH }} ./${{ env.DEVICE_PATH }}
+        cd "${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}"
+
+        mkdir -p "${{ env.DEVICE_PATH }}"
+
+        git clone --depth=1 \
+          "${{ env.DEVICE_TREE_URL }}" \
+          -b "${{ env.DEVICE_TREE_BRANCH }}" \
+          "./${{ env.DEVICE_PATH }}"
+
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
+    # Get device tree commit
     - name: Get latest device tree commit
       id: devtree_commit
       run: |
-        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/${{ env.DEVICE_PATH }}
+        cd "${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/${{ env.DEVICE_PATH }}"
+
         LATEST_COMMIT=$(git rev-parse --short=7 HEAD)
-        echo "LATEST_COMMIT=$LATEST_COMMIT" >> $GITHUB_OUTPUT
+
+        echo "LATEST_COMMIT=$LATEST_COMMIT" >> "$GITHUB_OUTPUT"
+
         echo "Latest device tree commit: $LATEST_COMMIT"
+
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
+    # Set swap space
+    - name: Set Swap Space
+      uses: pierotofy/set-swap-space@master
+      with:
+        swap-size-gb: 30
+
+    # Show system resources
     - name: Show system resources
       run: |
-        echo "CPU cores:"
+        echo "=== CPU ==="
         nproc
-        echo
-        echo "Memory:"
+
+        echo "=== MEMORY ==="
         free -h
-        echo
-        echo "Swap:"
-        swapon --show
-        echo
-        echo "Disk:"
+
+        echo "=== DISK ==="
         df -h
+
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
+    # Build recovery
     - name: Building recovery
       run: |
-        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}
+        cd "${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}"
 
-        set +e
+        set -e
+
         source build/envsetup.sh
+
         export ALLOW_MISSING_DEPENDENCIES=true
-        export _JAVA_OPTIONS="-Xmx4g"
-        export GOMEMLIMIT="12GiB"
-        export GOGC="40"
-        set -e
 
-        lunch ${{ env.MAKEFILE_NAME }}
+        # Go memory optimization
+        export GOGC=40
+        export GOMEMLIMIT=11GiB
+        export GOMAXPROCS=2
 
-        JOBS=$(( $(nproc --all) > 2 ? $(nproc --all) - 1 : 1 ))
-        echo "Building with -j${JOBS}"
+        # Configure ccache
+        if command -v ccache >/dev/null 2>&1; then
+          export USE_CCACHE=1
+          export CCACHE_EXEC="$(command -v ccache)"
 
-        set +e
-        mka adbd ${{ env.BUILD_TARGET }}image -j"$JOBS"
-        BUILD_STATUS=$?
-        set -e
+          mkdir -p "$CCACHE_DIR"
 
-        if [ "$BUILD_STATUS" -ne 0 ]; then
-          echo "Build exited with code $BUILD_STATUS"
-          echo "Recent OOM/kernel kill messages (if any):"
-          sudo dmesg -T | grep -iE 'oom|killed process|out of memory' | tail -n 20 || true
-          exit "$BUILD_STATUS"
+          if ccache -M "$CCACHE_MAXSIZE"; then
+            echo "Compiler cache enabled"
+          else
+            echo "::warning::ccache initialization failed"
+            unset USE_CCACHE CCACHE_EXEC
+          fi
+        else
+          echo "::warning::ccache unavailable"
+          unset USE_CCACHE CCACHE_EXEC
         fi
+
+        # Configure build type
+        if [[ "${{ inputs.build_type }}" == "None" ]]; then
+          unset FOX_BUILD_TYPE
+        else
+          export FOX_BUILD_TYPE="${{ inputs.build_type }}"
+        fi
+
+        # Stable build configuration
+        if [[ "${{ inputs.build_type }}" == "Stable" ]]; then
+          PATCH_VERSION="${{ inputs.maintainer_patch_version }}"
+
+          if [[ -z "$PATCH_VERSION" ]]; then
+            echo "::error::Stable builds require a maintainer patch version."
+            exit 1
+          fi
+
+          export FOX_MAINTAINER_PATCH_VERSION="$PATCH_VERSION"
+        fi
+
+        # Select lunch target
+        if [[ "${{ env.MANIFEST_BRANCH }}" == *"14.1"* ]]; then
+          lunch twrp_${{ env.DEVICE_NAME }}-ap2a-eng
+
+        elif [[ "${{ env.MANIFEST_BRANCH }}" == *"aera-16.0"* ]]; then
+          lunch twrp_${{ env.DEVICE_NAME }}-bp2a-eng
+
+        else
+          echo "::error::Unsupported manifest branch"
+          exit 1
+        fi
+
+        # Resource monitor
+        (
+          while sleep 120; do
+            echo "=== Build resources: $(date -u '+%Y-%m-%d %H:%M:%S UTC') ==="
+
+            df -h /
+            free -h
+            vmstat 1 2
+          done
+        ) &
+
+        RESOURCE_MONITOR_PID=$!
+
+        trap 'kill "$RESOURCE_MONITOR_PID" 2>/dev/null || true' EXIT
+
+        # Start compilation
+        mka adbd ${{ env.BUILD_TARGET }}image -j"$(nproc --all)"
+
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
+    # Compiler cache statistics
+    - name: Show compiler cache statistics
+      if: always()
+      run: |
+        if command -v ccache >/dev/null 2>&1; then
+          echo "=== Compiler cache statistics ==="
+          ccache -s
+
+          echo "=== Cache disk usage ==="
+          du -sh "$CCACHE_DIR" 2>/dev/null || true
+        fi
+
+    # Post-build resources
     - name: Show system resources post-build
       if: always()
       run: |
-        echo "CPU cores:"
+        echo "=== CPU ==="
         nproc
-        echo
-        echo "Memory:"
+
+        echo "=== MEMORY ==="
         free -h
-        echo
-        echo "Swap:"
-        swapon --show
-        echo
-        echo "Disk:"
+
+        echo "=== DISK ==="
         df -h
 
+    # Save compiler cache
+    - name: Save compiler cache
+      if: success() && steps.ccache_restore.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ env.CCACHE_DIR }}
+        key: ${{ env.MANIFEST_BRANCH }}-peridot-ccache
+      continue-on-error: true
+
+    # Upload GitHub Release
     - name: Upload to Release
       uses: softprops/action-gh-release@v3
       with:
         files: |
           ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/out/target/product/${{ env.DEVICE_NAME }}/AERA-R*.img
           ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/out/target/product/${{ env.DEVICE_NAME }}/AERA-R*.zip
-        continue-on-error: true
+          ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/out/target/product/${{ env.DEVICE_NAME }}/${{ env.BUILD_TARGET }}.img
+
+        fail_on_unmatched_files: true
+
         name: ${{ env.DEVICE_NAME }}-${{ env.DEVICE_TREE_BRANCH }}-${{ steps.devtree_commit.outputs.LATEST_COMMIT }}
+
         tag_name: ${{ github.run_id }}
+
         body: |
           Manifest: ${{ env.MANIFEST_BRANCH }}
           Device: ${{ env.DEVICE_NAME }}
           Target: ${{ env.BUILD_TARGET }}
+
+          Build type: ${{ inputs.build_type }}
+
           Device tree branch: ${{ env.DEVICE_TREE_BRANCH }}
-          Device tree commit: [${{ steps.devtree_commit.outputs.LATEST_COMMIT }}](${{ env.DEVICE_TREE_URL }}/tree/${{ steps.devtree_commit.outputs.LATEST_COMMIT }})
-          bootable/recovery commit: [${{ steps.recovery_commit.outputs.RECOVERY_COMMIT }}](https://github.com/AERA-Recovery/android_bootable_recovery/tree/${{ steps.recovery_commit.outputs.RECOVERY_COMMIT }})
+
+          Device tree commit:
+          ${{ steps.devtree_commit.outputs.LATEST_COMMIT }}
+
+          bootable/recovery commit:
+          ${{ steps.recovery_commit.outputs.RECOVERY_COMMIT }}
+
       env:
         GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
