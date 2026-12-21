@@ -39,11 +39,11 @@ jobs:
       SYNC_URL: https://github.com/AERA-Recovery/android_manifest.git
       MANIFEST_BRANCH: "aera-16.0"
 
-      DEVICE_TREE_URL: https://github.com/AzzyC/android_device_xiaomi_peridot-AERA
-      DEVICE_TREE_BRANCH: ${{ inputs.device_tree_branch }}
+      DEVICE_TREE_URL: https://github.com/Micloudtest/aaaaaaaaaaaa.git
+      DEVICE_TREE_BRANCH: AERA
 
-      DEVICE_PATH: device/xiaomi/peridot
-      DEVICE_NAME: peridot
+      DEVICE_PATH: device/xiaomi/blossom
+      DEVICE_NAME: blossom
       BUILD_TARGET: recovery
 
       TZ: Europe/London
