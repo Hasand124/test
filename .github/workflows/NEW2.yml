@@ -12,19 +12,6 @@ on:
           - "aera-16.0"
           - "auto-dfe"
 
-      build_type:
-        description: "Select build type"
-        required: true
-        default: "None"
-        type: choice
-        options:
-          - "None"
-          - "Stable"
-
-      maintainer_patch_version:
-        description: "Maintainer patch version (Stable only)"
-        required: false
-        default: ""
 
 jobs:
   build:
@@ -213,31 +200,11 @@ jobs:
           unset USE_CCACHE CCACHE_EXEC
         fi
 
-        
-         # Configure build type
-         # if [[ "${{ inputs.build_type }}" == "None" ]]; then
-          #  unset FOX_BUILD_TYPE
-         # else
-         # export FOX_BUILD_TYPE="${{ inputs.build_type }}"
-         # fi
-
-         # Stable build configuration
-         #if [[ "${{ inputs.build_type }}" == "Stable" ]]; then
-        #  PATCH_VERSION="${{ inputs.maintainer_patch_version }}"
-
-         # if [[ -z "$PATCH_VERSION" ]]; then
-          # echo "::error::Stable builds require a maintainer patch version."
-         #  exit 1
-         #fi
-
-         # export FOX_MAINTAINER_PATCH_VERSION="$PATCH_VERSION"
-        #fi
-
         # Select lunch target
         if [[ "${{ env.MANIFEST_BRANCH }}" == *"14.1"* ]]; then
           lunch twrp_${{ env.DEVICE_NAME }}-ap2a-eng
 
-        elif [[ "${{ env.MANIFEST_BRANCH }}" == *"aera-16.0"* ]]; then
+        elif [[ "${{ env.MANIFEST_BRANCH }}" == *"16.0"* ]]; then
           lunch twrp_${{ env.DEVICE_NAME }}-bp2a-eng
 
         else
