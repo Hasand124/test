@@ -202,27 +202,6 @@ jobs:
         set -e
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
-    - name: Check if Recovery Exist
-      run: |
-        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}
-        if [ -f ${{ steps.pwd.outputs.workspace-folder }}/${{ env.DEVICE_NAME }}/recovery.img ]; then
-            echo "RECOVERY_TYPE=recovery" >> $GITHUB_ENV
-            echo "recovery.img file found!"
-            echo "MD5_IMG=$(md5sum ${{ steps.pwd.outputs.workspace-folder }}/${{ env.DEVICE_NAME }}/${{ env.BUILD_TARGET }}.img | cut -d ' ' -f 1)" >> $GITHUB_ENV
-        elif [ -f out/target/product/${{ env.DEVICE_NAME }}/boot.img ]; then
-            echo "RECOVERY_TYPE=boot" >> $GITHUB_ENV
-            echo "boot.img file found!"
-            echo "MD5_IMG=$(md5sum out/target/product/${{ env.DEVICE_NAME }}/${{ env.BUILD_TARGET }}.img | cut -d ' ' -f 1)" >> $GITHUB_ENV
-        elif [ -f ${{ steps.pwd.outputs.workspace-folder }}/${{ env.DEVICE_NAME }}/vendor_boot.img ]; then
-            echo "RECOVERY_TYPE=vendor_boot" >> $GITHUB_ENV
-            echo "vendor_boot.img file found!"
-            echo "MD5_IMG=$(md5sum ${{ steps.pwd.outputs.workspace-folder }}/${{ env.DEVICE_NAME }}/vendor_boot.img | cut -d ' ' -f 1)" >> $GITHUB_ENV
-        else
-            echo "No Recovery file found!"
-            cd Exit
-        fi
-      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
-
     - name: Upload to Release
       uses: softprops/action-gh-release@v3
       with:
