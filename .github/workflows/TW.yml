@@ -24,7 +24,7 @@ on:
       DEVICE_TREE_BRANCHS:
         description: 'Custom Recovery Tree Branch'
         required: true
-        default: 'AERA'
+        default: 'aera-16.0'
       DEVICE_NAMES:
         description: 'Device Name'
         required: true
