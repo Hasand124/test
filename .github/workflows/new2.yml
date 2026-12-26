@@ -52,18 +52,18 @@ jobs:
     permissions:
       contents: write
 
-env:
-  SYNC_URL: ${{ inputs.SYNC_URLS }}
-  MANIFEST_BRANCH: ${{ inputs.MANIFEST_BRANCHS }}
-  DEVICE_TREE_URL: ${{ inputs.DEVICE_TREE }}
-  DEVICE_TREE_BRANCH: ${{ inputs.DEVICE_TREE_BRANCHS }}
-  DEVICE_NAME: ${{ inputs.DEVICE_NAMES }}
-  DEVICE_PATH: device/xiaomi/${{ inputs.DEVICE_NAMES }}
-  MAKEFILE_NAME: aera_${{ inputs.DEVICE_NAMES }}-bp2a-eng
-  BUILD_TARGET: ${{ inputs.BUILD_TARGETS }}
-  TZ: Asia/Jakarta
+    env:
+     SYNC_URL: ${{ inputs.SYNC_URLS }}
+     MANIFEST_BRANCH: ${{ inputs.MANIFEST_BRANCHS }}
+     DEVICE_TREE_URL: ${{ inputs.DEVICE_TREE }}
+     DEVICE_TREE_BRANCH: ${{ inputs.DEVICE_TREE_BRANCHS }}
+     DEVICE_NAME: ${{ inputs.DEVICE_NAMES }}
+     DEVICE_PATH: device/xiaomi/${{ inputs.DEVICE_NAMES }}
+     MAKEFILE_NAME: aera_${{ inputs.DEVICE_NAMES }}-bp2a-eng
+     BUILD_TARGET: ${{ inputs.BUILD_TARGETS }}
+     TZ: Asia/Jakarta
 
-steps:
+    steps:
 
    # ---------------------------------------
    # CLEANUP
@@ -196,9 +196,9 @@ steps:
 
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
-    # ---------------------------------------
-    # CLONE DEVICE TREE
-    # ---------------------------------------
+     # ---------------------------------------
+     # CLONE DEVICE TREE
+     # ---------------------------------------
 
     - name: Clone Device Tree
       run: |
@@ -238,9 +238,9 @@ steps:
  
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
-    # ---------------------------------------
-    # VALIDATE DEVICE TREE JSON
-    # ---------------------------------------
+     # ---------------------------------------
+     # VALIDATE DEVICE TREE JSON
+     # ---------------------------------------
 
     - name: Validate Device Tree JSON
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
@@ -263,9 +263,9 @@ steps:
     
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
-    # ---------------------------------------
-    # SYSTEM RESOURCES
-    # ---------------------------------------
+     # ---------------------------------------
+     # SYSTEM RESOURCES
+     # ---------------------------------------
 
     - name: Show System Resources
       run: |
@@ -283,9 +283,9 @@ steps:
 
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
-    # ---------------------------------------
-    # INSPECT AERA RUNTIME PACKER
-    # ---------------------------------------
+     # ---------------------------------------
+     # INSPECT AERA RUNTIME PACKER
+     # ---------------------------------------
 
     - name: Inspect AERA Runtime Packer
       run: |
@@ -313,9 +313,9 @@ steps:
 
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
-    # ---------------------------------------
-    # BUILD RECOVERY
-    # ---------------------------------------
+     # ---------------------------------------
+     # BUILD RECOVERY
+     # ---------------------------------------
 
     - name: Building Recovery
       id: build
@@ -410,9 +410,9 @@ steps:
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
 
-    # ---------------------------------------
-    # UPLOAD BUILD TO GITHUB RELEASE
-    # ---------------------------------------
+      # ---------------------------------------
+      # UPLOAD BUILD TO GITHUB RELEASE
+      # ---------------------------------------
 
     - name: Upload to Release
       if: success() && steps.build.outputs.BUILD_STATUS == 'success'
