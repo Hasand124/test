@@ -3,6 +3,13 @@ name: Recovery Build
 on:
   workflow_dispatch:
     inputs:
+      SYNC_URLS:
+        description: 'AERA Manifest Branch'
+        required: true
+        default: 'https://github.com/AERA-Recovery/android_manifest.git'
+        type: choice
+        options:
+        - https://github.com/AERA-Recovery/android_manifest.git    
       MANIFEST_BRANCHS:
         description: 'AERA Manifest Branch'
         required: true
@@ -40,7 +47,7 @@ jobs:
       contents: write
 
     env:
-      SYNC_URL: https://github.com/AERA-Recovery/android_manifest.git
+      SYNC_URL: ${{ inputs.SYNC_URLS }}
       MANIFEST_BRANCH: ${{ inputs.MANIFEST_BRANCHS }}
       DEVICE_TREE_URL: ${{ inputs.DEVICE_TREE }}
       DEVICE_TREE_BRANCH: ${{ inputs.DEVICE_TREE_BRANCHS }}
