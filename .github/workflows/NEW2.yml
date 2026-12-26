@@ -4,12 +4,13 @@ on:
 workflow_dispatch:
 inputs:
   SYNC_URLS:
-        description: 'AERA Manifest Branch'
-        required: true
-        default: 'https://github.com/AERA-Recovery/android_manifest.git'
-        type: choice
-        options:
-        - https://github.com/AERA-Recovery/android_manifest.git         
+    description: 'AERA Manifest Branch'
+    required: true
+    default: 'https://github.com/AERA-Recovery/android_manifest.git'
+    type: choice
+    options:
+      - https://github.com/AERA-Recovery/android_manifest.git         
+
   MANIFEST_BRANCHS:
     description: 'AERA Manifest Branch'
     required: true
