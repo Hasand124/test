@@ -162,8 +162,33 @@ jobs:
        done
 
        echo "Device tree JSON validation completed."
-    
 
+    - name: Inspect AERA Runtime Packer
+      run: |
+       cd "$MANIFEST_BRANCH"
+
+       PACKER="bootable/recovery/runtime_compression/pack_ramdisk.py"
+
+       if [ ! -f "$PACKER" ]; then
+         echo "::error::AERA runtime packer not found"
+         exit 1
+       fi
+
+       echo "=== Runtime Packer ==="
+
+       grep -n -i -C 3 \
+        "bootstrap\|section headers\|readelf" \
+        "$PACKER" || true
+
+       echo "=== Bootstrap References ==="
+
+       grep -Rni \
+        "bootstrap" \
+        bootable/recovery/runtime_compression \
+        2>/dev/null || true
+
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+             
     - name: Show system resources
       run: |
         echo "CPU cores:"
@@ -178,7 +203,7 @@ jobs:
         echo "Disk:"
         df -h
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
-
+    
     - name: Building recovery
       run: |
         cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}
@@ -197,26 +222,67 @@ jobs:
         echo "Building with -j${JOBS}"
 
         set +e
-        mka adbd ${{ env.BUILD_TARGET }}image -j"$JOBS"
-        BUILD_STATUS=$?
+        mka adbd ${{ env.BUILD_TARGET }} image -j"$JOBS"
+        echo "BUILD_STATUS=success" >> "$GITHUB_OUTPUT"
+        echo "Build completed successfully!"
         set -e
-      continue-on-error: true
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
-    - name: Show system resources post-build
-      if: always()
+    - name: Diagnose Bootstrap ELF
+      if: failure()
       run: |
-        echo "CPU cores:"
-        nproc
+       cd "$MANIFEST_BRANCH"
+
+       PRODUCT="out/target/product/$DEVICE_NAME"
+
+       echo "=================================="
+       echo "AERA BOOTSTRAP ELF DIAGNOSTICS"
+       echo "=================================="
+
+       PACKER="bootable/recovery/runtime_compression/pack_ramdisk.py"
+
+       echo "=== Bootstrap references ==="
+
+       grep -n -i -C 5 \
+        "bootstrap\|section headers" \
+        "$PACKER" || true
+
+       echo "=== Bootstrap ELF files ==="
+
+       find "$PRODUCT" \
+        -type f \
+        \( -iname '*bootstrap*' -o -iname '*.elf' \) \
+        -print 2>/dev/null |
+       while IFS= read -r ELF; do
+
         echo
-        echo "Memory:"
-        free -h
-        echo
-        echo "Swap:"
-        swapon --show
-        echo
-        echo "Disk:"
-        df -h
+        echo "FILE: $ELF"
+
+        file "$ELF"
+
+        echo "--- ELF HEADER ---"
+        llvm-readelf -h "$ELF" 2>&1 || true
+
+        echo "--- ELF SECTIONS ---"
+        llvm-readelf -S "$ELF" 2>&1 || true
+
+       done
+
+       echo
+       echo "=== Recovery runtime files ==="
+
+       find "$PRODUCT/recovery/root" \
+        -maxdepth 5 \
+        -type f 2>/dev/null | head -200 || true
+
+       echo
+       echo "=== Disk and memory ==="
+
+       free -h
+       df -h
+
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+
 
     - name: Upload to Release
       uses: softprops/action-gh-release@v3
