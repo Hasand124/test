@@ -165,7 +165,7 @@ jobs:
 
     - name: Inspect AERA Runtime Packer
       run: |
-       cd "$MANIFEST_BRANCH"
+       cd "${MANIFEST_BRANCH}"
 
        PACKER="bootable/recovery/runtime_compression/pack_ramdisk.py"
 
@@ -231,9 +231,9 @@ jobs:
     - name: Diagnose Bootstrap ELF
       if: failure()
       run: |
-       cd "$MANIFEST_BRANCH"
+       cd "${MANIFEST_BRANCH}"
 
-       PRODUCT="out/target/product/$DEVICE_NAME"
+       PRODUCT="out/target/product/"${DEVICE_NAME}"
 
        echo "=================================="
        echo "AERA BOOTSTRAP ELF DIAGNOSTICS"
