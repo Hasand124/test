@@ -1,0 +1,246 @@
+name: Recovery Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      SYNC_URLS:
+        description: 'AERA Manifest Branch'
+        required: true
+        default: 'https://github.com/AERA-Recovery/android_manifest.git'
+        type: choice
+        options:
+        - https://github.com/AERA-Recovery/android_manifest.git    
+      MANIFEST_BRANCHS:
+        description: 'AERA Manifest Branch'
+        required: true
+        default: 'aera-16.0'
+        type: choice
+        options:
+        - aera-16.0
+      DEVICE_TREE:
+        description: 'Custom Recovery Tree'
+        required: true
+        default: 'https://github.com/lazycodebuilder/recovery_rmx1851'
+      DEVICE_TREE_BRANCHS:
+        description: 'Custom Recovery Tree Branch'
+        required: true
+        default: 'aera-16.0'
+      DEVICE_NAMES:
+        description: 'Device Name'
+        required: true
+        default: ''
+      BUILD_TARGETS:
+        description: 'Specify your Build Target'
+        required: true
+        default: 'recovery'
+        type: choice
+        options:
+        - boot
+        - recovery
+        - vendorboot
+
+jobs:
+  build:
+    if: github.event.repository.owner.id == github.event.sender.id
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+
+    env:
+      SYNC_URL: ${{ inputs.SYNC_URLS }}
+      MANIFEST_BRANCH: ${{ inputs.MANIFEST_BRANCHS }}
+      DEVICE_TREE_URL: ${{ inputs.DEVICE_TREE }}
+      DEVICE_TREE_BRANCH: ${{ inputs.DEVICE_TREE_BRANCHS }}
+      DEVICE_PATH: device/xiaomi/${{ inputs.DEVICE_NAMES }}
+      DEVICE_NAME: ${{ inputs.DEVICE_NAMES }}
+      MAKEFILE_NAME: aera_${{ inputs.DEVICE_NAMES }}-bp2a-eng
+      BUILD_TARGET: ${{ inputs.BUILD_TARGETS }}
+      TZ: Asia/Kolkata
+
+    steps:
+
+    - name: Cleanup
+      uses: rokibhasansagar/slimhub_actions@main
+
+    - name: Set Swap Space
+      uses: pierotofy/set-swap-space@master
+      with:
+        swap-size-gb: 10
+
+    - name: Enable zram
+      run: |
+        sudo modprobe zram
+        ZRAM_DEV=$(sudo zramctl --find --size 12G --algorithm zstd)
+        sudo mkswap "$ZRAM_DEV"
+        sudo swapon -p 100 "$ZRAM_DEV"
+        swapon --show
+
+    - name: Initialize workspace
+      run: |
+        mkdir workspace
+        cd workspace
+        git config --global user.name "Samuel Kendall"
+        git config --global user.email "kinguser981@gmail.com"
+        
+        echo "workspace-folder=$(pwd)" >> $GITHUB_OUTPUT
+      id: pwd
+
+    - name: Install dependencies
+      run: |
+        sudo apt-get update
+
+        sudo apt-get install -y \
+          git aria2 ccache python3 python-is-python3 bc bison build-essential \
+          curl flex g++-multilib gcc-multilib gnupg gperf imagemagick \
+          lib32ncurses-dev lib32readline-dev lib32z1-dev liblz4-tool \
+          libncurses-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils \
+          lzop pngcrush rsync schedtool squashfs-tools xsltproc zip \
+          zlib1g-dev unzip openssh-server tmux
+
+        sudo curl --create-dirs -L \
+          -o /usr/local/bin/repo \
+          https://storage.googleapis.com/git-repo-downloads/repo
+
+        sudo chmod a+rx /usr/local/bin/repo
+
+        repo --version
+
+    - name: Install OpenJDK
+      uses: actions/setup-java@v6
+      with:
+        distribution: 'zulu'
+        java-version: '11'
+
+    - name: Sync AERA sources and minimal manifest
+      run: |
+        mkdir ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }} && \
+          cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}
+        repo init --depth=1 -u ${{ env.SYNC_URL }} -b ${{ env.MANIFEST_BRANCH }}
+        repo sync -c --force-sync --no-clone-bundle --no-tags -j$(nproc)
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+
+    - name: Get latest bootable/recovery commit
+      id: recovery_commit
+      run: |
+        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/bootable/recovery
+        RECOVERY_COMMIT=$(git rev-parse --short=7 HEAD)
+        echo "RECOVERY_COMMIT=$RECOVERY_COMMIT" >> $GITHUB_OUTPUT
+        echo "Latest bootable/recovery commit: $RECOVERY_COMMIT"
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+
+    - name: Clone device tree
+      run: |
+        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}
+        mkdir -p ${{ env.DEVICE_PATH }}
+        git clone --depth=1 ${{ env.DEVICE_TREE_URL }} -b ${{ env.DEVICE_TREE_BRANCH }} ./${{ env.DEVICE_PATH }}
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+
+    - name: Get latest device tree commit
+      id: devtree_commit
+      run: |
+        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/${{ env.DEVICE_PATH }}
+        LATEST_COMMIT=$(git rev-parse --short=7 HEAD)
+        echo "LATEST_COMMIT=$LATEST_COMMIT" >> $GITHUB_OUTPUT
+        echo "Latest device tree commit: $LATEST_COMMIT"
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+
+    - name: Validate device tree JSON
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+      run: |
+       cd "${MANIFEST_BRANCH}"
+
+       echo "Checking device tree JSON files..."
+
+       find "${DEVICE_PATH}" -type f -name "*.json" -print0 |
+       while IFS= read -r -d '' file; do
+         echo "Checking: $file"
+
+         python3 -m json.tool "$file" > /dev/null || {
+          echo "::error::Invalid JSON: $file"
+           exit 1
+        }
+       done
+
+       echo "Device tree JSON validation completed."
+
+    - name: Show system resources
+      run: |
+        echo "CPU cores:"
+        nproc
+        echo
+        echo "Memory:"
+        free -h
+        echo
+        echo "Swap:"
+        swapon --show
+        echo
+        echo "Disk:"
+        df -h
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+    
+    - name: Building recovery
+      run: |
+        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}
+
+        set +e
+        source build/envsetup.sh
+        export ALLOW_MISSING_DEPENDENCIES=true
+        export _JAVA_OPTIONS="-Xmx4g"
+        export GOMEMLIMIT="12GiB"
+        export GOGC="40"
+        set -e
+
+        lunch ${{ env.MAKEFILE_NAME }}
+
+        JOBS=$(( $(nproc --all) > 2 ? $(nproc --all) - 1 : 1 ))
+        echo "Building with -j${JOBS}"
+
+        set +e
+        mka adbd ${{ env.BUILD_TARGET }} image -j"$JOBS"
+        echo "BUILD_STATUS=success" >> "$GITHUB_OUTPUT"
+        echo "Build completed successfully!"
+        set -e
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+
+    - name: Check if Recovery Exist
+      run: |
+        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}
+        if [ -f ${{ steps.pwd.outputs.workspace-folder }}/${{ env.DEVICE_NAME }}/recovery.img ]; then
+            echo "RECOVERY_TYPE=recovery" >> $GITHUB_ENV
+            echo "recovery.img file found!"
+            echo "MD5_IMG=$(md5sum ${{ steps.pwd.outputs.workspace-folder }}/${{ env.DEVICE_NAME }}/${{ env.BUILD_TARGET }}.img | cut -d ' ' -f 1)" >> $GITHUB_ENV
+        elif [ -f out/target/product/${{ env.DEVICE_NAME }}/boot.img ]; then
+            echo "RECOVERY_TYPE=boot" >> $GITHUB_ENV
+            echo "boot.img file found!"
+            echo "MD5_IMG=$(md5sum out/target/product/${{ env.DEVICE_NAME }}/${{ env.BUILD_TARGET }}.img | cut -d ' ' -f 1)" >> $GITHUB_ENV
+        elif [ -f ${{ steps.pwd.outputs.workspace-folder }}/${{ env.DEVICE_NAME }}/vendor_boot.img ]; then
+            echo "RECOVERY_TYPE=vendor_boot" >> $GITHUB_ENV
+            echo "vendor_boot.img file found!"
+            echo "MD5_IMG=$(md5sum ${{ steps.pwd.outputs.workspace-folder }}/${{ env.DEVICE_NAME }}/vendor_boot.img | cut -d ' ' -f 1)" >> $GITHUB_ENV
+        else
+            echo "No Recovery file found!"
+            cd Exit
+        fi
+      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
+
+    - name: Upload to Release
+      uses: softprops/action-gh-release@v3
+      with:
+        files: |
+          ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/out/target/product/obj/PACKAGING/vendor_ramdisk_fragments_intermediates/recovery.*
+          ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/out/target/product/ramdisk-recovery.*
+          ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/out/target/product/${{ env.DEVICE_NAME }}/AERA-R*.img
+          ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/out/target/product/${{ env.DEVICE_NAME }}/AERA-R*.zip
+          ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/out/target/product/${{ env.DEVICE_NAME }}/${{ env.BUILD_TARGET }}.img
+        continue-on-error: true
+        name: ${{ env.DEVICE_NAME }}-${{ env.DEVICE_TREE_BRANCH }}-${{ steps.devtree_commit.outputs.LATEST_COMMIT }}
+        tag_name: ${{ github.run_id }}
+        body: |
+          Manifest: ${{ env.MANIFEST_BRANCH }}
+          Device: ${{ env.DEVICE_NAME }}
+          Target: ${{ env.BUILD_TARGET }}
+          Device tree branch: ${{ env.DEVICE_TREE_BRANCH }}
+          Device tree commit: [${{ steps.devtree_commit.outputs.LATEST_COMMIT }}](${{ env.DEVICE_TREE_URL }}/tree/${{ steps.devtree_commit.outputs.LATEST_COMMIT }})
+          bootable/recovery commit: [${{ steps.recovery_commit.outputs.RECOVERY_COMMIT }}](https://github.com/AERA-Recovery/android_bootable_recovery/tree/${{ steps.recovery_commit.outputs.RECOVERY_COMMIT }})
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
