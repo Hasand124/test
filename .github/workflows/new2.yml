@@ -202,23 +202,10 @@ jobs:
 
     - name: Clone Device Tree
       run: |
-       set -e
- 
-       cd "$MANIFEST_BRANCH"
-
-       mkdir -p "$(dirname "$DEVICE_PATH")"
-
-       git clone \
-        --depth=1 \
-        "$DEVICE_TREE_URL" \
-        -b "$DEVICE_TREE_BRANCH" \
-        "$DEVICE_PATH"
-
-       test -f "$DEVICE_PATH/BoardConfig.mk" || {
-        echo "::error::BoardConfig.mk not found"
-        exit 1
-       }
-
+        cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}
+        mkdir -p ${{ env.DEVICE_PATH }}
+        git clone --depth=1 ${{ env.DEVICE_TREE_URL }} -b ${{ env.DEVICE_TREE_BRANCH }} ./${{ env.DEVICE_PATH }}
+     
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
     # ---------------------------------------
@@ -228,14 +215,10 @@ jobs:
     - name: Get Device Tree Commit
       id: devtree_commit
       run: |
-       cd "$MANIFEST_BRANCH/$DEVICE_PATH"
-
-       LATEST_COMMIT=$(git rev-parse --short=7 HEAD)
-
-       echo "LATEST_COMMIT=$LATEST_COMMIT" >> "$GITHUB_OUTPUT"
-
-       echo "Device tree commit: $LATEST_COMMIT"
- 
+       cd ${{ steps.pwd.outputs.workspace-folder }}/${{ env.MANIFEST_BRANCH }}/${{ env.DEVICE_PATH }}
+        LATEST_COMMIT=$(git rev-parse --short=7 HEAD)
+        echo "LATEST_COMMIT=$LATEST_COMMIT" >> $GITHUB_OUTPUT
+        echo "Latest device tree commit: $LATEST_COMMIT"
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
      # ---------------------------------------
@@ -320,7 +303,7 @@ jobs:
       run: |
        set -euo pipefail
 
-       cd "$MANIFEST_BRANCH"
+       cd "${MANIFEST_BRANCH}"
 
        source build/envsetup.sh
 
@@ -355,7 +338,7 @@ jobs:
     - name: Diagnose Bootstrap ELF
       if: failure()
       run: |
-       cd "$MANIFEST_BRANCH"
+       cd "${MANIFEST_BRANCH}"
 
        PRODUCT="out/target/product/$DEVICE_NAME"
 
