@@ -261,8 +261,6 @@ jobs:
 
        echo "Device tree JSON validation completed."
     
-      working-directory: ${{ steps.pwd.outputs.workspace-folder }}
-
      # ---------------------------------------
      # SYSTEM RESOURCES
      # ---------------------------------------
