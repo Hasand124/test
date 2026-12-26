@@ -200,7 +200,7 @@ jobs:
         mka adbd ${{ env.BUILD_TARGET }}image -j"$JOBS"
         BUILD_STATUS=$?
         set -e
-
+      continue-on-error: true
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
     - name: Show system resources post-build
