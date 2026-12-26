@@ -197,8 +197,7 @@ jobs:
 
         set +e
         mka adbd ${{ env.BUILD_TARGET }} image -j"$JOBS"
-        echo "BUILD_STATUS=success" >> "$GITHUB_OUTPUT"
-        echo "Build completed successfully!"
+        echo "Done building your ${{ env.BUILD_TARGET }}.img"
         set -e
       working-directory: ${{ steps.pwd.outputs.workspace-folder }}
 
